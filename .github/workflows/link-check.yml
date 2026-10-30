@@ -1,0 +1,40 @@
+name: Backlink link checker
+
+on:
+  schedule:
+    - cron: "30 2 * * *"   # every day at 07:30 Pakistan time (02:30 UTC)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Check every link now (ignore the 7-day rule)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: link-checker
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install packages
+        run: pip install -r requirements.txt
+
+      - name: Check links and update the sheet
+        env:
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          FORCE: ${{ inputs.force }}
+        run: python check_links.py
