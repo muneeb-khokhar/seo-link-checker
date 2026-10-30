@@ -295,7 +295,21 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
     args = ap.parse_args()
     force = args.force or os.environ.get("FORCE", "").lower() == "true"
-    run(open_worksheet(), datetime.now(timezone.utc).date(), force=force, dry_run=args.dry_run)
+    today = datetime.now(timezone.utc).date()
+    ws = open_worksheet()
+    run(ws, today, force=force, dry_run=args.dry_run)
+
+    print("\n=== Phase 2: indexing ===")
+    try:
+        import check_index
+
+        check_index.run_all(
+            ws.spreadsheet, json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]), today,
+            force=force, dry_run=args.dry_run,
+        )
+    except Exception as e:  # phase 1 is already saved; make the failure visible (red run)
+        print("Phase 2 (indexing) failed: %s: %s" % (type(e).__name__, e))
+        return 1
 
 
 if __name__ == "__main__":
