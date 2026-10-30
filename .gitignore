@@ -1,0 +1,8 @@
+# Never upload keys or secrets by mistake
+*.json
+*.pem
+*.p12
+.env
+.env.*
+__pycache__/
+*.pyc
