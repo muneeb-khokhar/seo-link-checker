@@ -16,6 +16,7 @@ Sirf wahi links dekhti hai jinko last check hue 7 din ya zyada ho gaye (ya jo ka
 
 - `Rejected` wali rows skip hoti hain. URL khali ho to row skip hoti hai.
 - Script apni pehchan ek aam browser (Chrome) jaisi bhejti hai. Agar site 403 de to page ka dusra host form (www. ke saath ya baghair) ek dafa try hota hai — wahan khul jaye to normal check hota hai.
+- Phir bhi page na khule, ya page khule lekin link plain HTML mein confirm na ho (JavaScript se banta ho), to script page ko ek dafa **asal Chromium browser** (Playwright) mein khol kar dekhti hai. Browser mein link mil jaye to Live, warna note mein "Check by hand" hi rehta hai. Agar site browser ko bhi bot-check/captcha wala page dikhaye to script wahan ruk jati hai — challenge solve ya bypass nahi hota, row manual hi rehti hai. Kuch bari sites (masalan Medium) server ki IP dekh kar hi rok deti hain; aisi rows ka final faisla browser par haath se check karke hota hai.
 - Naye columns khud ban jate hain: **Last checked**, **Auto check note**. Aapka koi data change nahi hota.
 
 ## Phase 2: Indexing check
