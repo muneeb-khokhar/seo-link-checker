@@ -263,21 +263,37 @@ def _second_way(engine_fn, url, phrases, state):
 # Why a page might not be indexed (explanations for the note — these
 # never change a verdict, they only explain a not-found result)
 # --------------------------------------------------------------------------
-def robots_blocks(url):
-    """True when the site's robots.txt blocks this page for the crawlers
-    that matter (*, Googlebot, Bingbot); False when it does not; None
-    when robots.txt cannot be read (no claim either way). Longest match
-    wins; an Allow beats a Disallow of the same length."""
+def _get(url, timeout=12):
+    """(status, text) for a GET; (None, '') when the request itself
+    failed (network, timeout)."""
     try:
-        r = requests.get("%s://%s/robots.txt" % (urlparse(url).scheme, urlparse(url).netloc),
-                         headers=HEADERS, timeout=10)
+        r = requests.get(url, headers=HEADERS, timeout=timeout)
     except Exception:
-        return None
-    if r is None or r.status_code != 200:
-        return None
+        return None, ""
+    if r is None:
+        return None, ""
+    return r.status_code, (r.text or "")
+
+
+def sitemap_entries_from_robots(robots_text):
+    """The sitemap locations a site declares in its robots.txt — the
+    site itself says where its sitemaps live, and they are not always
+    at /sitemap.xml (Medium's is /sitemap/sitemap.xml)."""
+    out = []
+    for line in (robots_text or "").splitlines():
+        m = re.match(r"\s*sitemap:\s*(\S+)\s*$", line, flags=re.I)
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def _robots_blocked(robots_text, url):
+    """Whether this robots.txt content blocks the page for the crawlers
+    that matter (*, Googlebot, Bingbot). Longest match wins; an Allow
+    beats a Disallow of the same length."""
     path = urlparse(url).path or "/"
     groups, current = [], None
-    for raw_line in (r.text or "").splitlines():
+    for raw_line in (robots_text or "").splitlines():
         line = raw_line.split("#", 1)[0].strip()
         if not line or ":" not in line:
             continue
@@ -302,6 +318,28 @@ def robots_blocks(url):
     return bool(best) and not best[1]
 
 
+def robots_state(url):
+    """(blocked, entries) from ONE robots.txt fetch. blocked is True /
+    False when the answer is known — a 404 means the site simply has no
+    robots rules (False) — and None when robots.txt could not be read
+    at all (network error or a server error). entries are the sitemap
+    locations the file declares."""
+    p = urlparse(url)
+    status, text = _get("%s://%s/robots.txt" % (p.scheme, p.netloc), timeout=10)
+    if status is None or status >= 500:
+        return None, []
+    if status == 404:
+        return False, []
+    if status != 200:
+        return None, []
+    return _robots_blocked(text, url), sitemap_entries_from_robots(text)
+
+
+def robots_blocks(url):
+    """True / False / None — see robots_state."""
+    return robots_state(url)[0]
+
+
 def _xml_unescape(text):
     return (text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
             .replace("&quot;", '"').replace("&apos;", "'"))
@@ -311,57 +349,101 @@ def _sitemap_locs(text):
     return [m.strip() for m in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", text or "")]
 
 
-def sitemap_state(url):
-    """LISTED / NOT_LISTED / UNKNOWN — whether the page appears in the
-    site's sitemap.xml, following a sitemap index one level (at most 4
-    child files). A sitemap lists the pages a site asks search engines
-    to crawl; being listed is NOT proof of indexing, and not being
-    listed is a common reason a page never gets indexed. UNKNOWN
-    whenever the sitemap cannot be read completely."""
-    p = urlparse(url)
-    try:
-        r = requests.get("%s://%s/sitemap.xml" % (p.scheme, p.netloc),
-                         headers=HEADERS, timeout=12)
-    except Exception:
-        return "UNKNOWN"
-    if r is None or r.status_code != 200 or not r.text:
-        return "UNKNOWN"
+def pick_sitemap_children(child_urls, cap_dated=12, cap_plain=4):
+    """(selected, complete) — which child sitemaps of an index to read.
+    Dated children (posts-2026-10-29.xml) are read newest first: a
+    recently added page can only be in a recent file. Reads are capped
+    so a platform index with tens of thousands of children stays
+    practical; `complete` is true only when every child is selected,
+    which is what a firm NOT_LISTED answer requires."""
+    dated, plain = [], []
+    for u in child_urls or []:
+        m = re.search(r"(\d{4})-(\d{2})-(\d{2})", u)
+        if m:
+            dated.append((m.group(1) + m.group(2) + m.group(3), u))
+        else:
+            plain.append(u)
+    dated.sort(key=lambda x: x[0], reverse=True)
+    selected = [u for _, u in dated[:cap_dated]] + plain[:cap_plain]
+    return selected, len(selected) == len(child_urls or [])
+
+
+def _sitemap_entry_outcome(entry_url, url):
+    """LISTED / NOT_LISTED / PARTIAL / UNREADABLE for one sitemap
+    location. An index is followed one level."""
+    status, text = _get(entry_url)
+    if status != 200 or not text:
+        return "UNREADABLE"
     want = normalize_url(url)
 
-    def listed(text):
-        return any(normalize_url(_xml_unescape(loc)) == want for loc in _sitemap_locs(text))
+    def listed(body):
+        return any(normalize_url(_xml_unescape(loc)) == want for loc in _sitemap_locs(body))
 
-    if "<sitemapindex" not in r.text:
-        return "LISTED" if listed(r.text) else "NOT_LISTED"
-    children = _sitemap_locs(r.text)
-    if not children or len(children) > 4:
-        return "UNKNOWN"
-    complete = True
-    for child in children:
-        try:
-            cr = requests.get(child, headers=HEADERS, timeout=12)
-        except Exception:
-            complete = False
-            continue
-        if cr is None or cr.status_code != 200:
-            complete = False
-            continue
-        if listed(cr.text or ""):
+    if listed(text):
+        return "LISTED"
+    if "<sitemapindex" not in text:
+        return "NOT_LISTED"
+    selected, complete = pick_sitemap_children(_sitemap_locs(text))
+    for child in selected:
+        c_status, c_text = _get(child)
+        if c_status != 200:
+            return "PARTIAL"  # some files stayed unread
+        if listed(c_text):
             return "LISTED"
-    return "NOT_LISTED" if complete else "UNKNOWN"
+    return "NOT_LISTED" if complete else "PARTIAL"
+
+
+def sitemap_state(url, entries=None):
+    """LISTED / NOT_LISTED / PARTIAL / UNKNOWN — whether the page
+    appears in the site's sitemap, read from the locations robots.txt
+    declares (or /sitemap.xml when it declares none). A sitemap lists
+    the pages a site asks search engines to crawl; being listed is NOT
+    proof of indexing, and not being listed is a common reason a page
+    never gets indexed. PARTIAL means a large sitemap was narrowed to
+    its most recent files and the page was not found there; UNKNOWN
+    means the sitemap could not be read at all."""
+    if entries is None:
+        entries = robots_state(url)[1]
+    if not entries:
+        p = urlparse(url)
+        entries = ["%s://%s/sitemap.xml" % (p.scheme, p.netloc)]
+    saw_complete = saw_partial = saw_unreadable = False
+    for entry in entries[:2]:
+        r = _sitemap_entry_outcome(entry, url)
+        if r == "LISTED":
+            return "LISTED"
+        if r == "NOT_LISTED":
+            saw_complete = True
+        elif r == "PARTIAL":
+            saw_partial = True
+        else:
+            saw_unreadable = True
+    if saw_complete and not saw_partial and not saw_unreadable:
+        return "NOT_LISTED"
+    if saw_partial or saw_complete:
+        return "PARTIAL"
+    return "UNKNOWN"
 
 
 def page_explainer(url):
-    """Explanation suffix for a not-found note. Best-effort only; ''
-    when nothing can be established."""
+    """Explanation suffix for a not-found note. Every diagnostic that
+    runs ends in a written outcome — a fact, or an explicit 'could not
+    be read' — never silence."""
     out = ""
-    if robots_blocks(url):
+    blocked, entries = robots_state(url)
+    if blocked:
         out += " The site robots.txt blocks this page from crawlers, which can prevent indexing."
-    sm = sitemap_state(url)
+    elif blocked is None:
+        out += " The site robots.txt could not be read."
+    sm = sitemap_state(url, entries)
     if sm == "LISTED":
         out += " The page is listed in the site sitemap."
     elif sm == "NOT_LISTED":
         out += " The page is not listed in the site sitemap, which can prevent indexing."
+    elif sm == "PARTIAL":
+        out += " The page was not found in the most recent site sitemap files."
+    else:
+        out += " The site sitemap could not be read, so its listing could not be confirmed."
     return out
 
 
