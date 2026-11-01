@@ -1,6 +1,6 @@
 # SEO Link Checker (Phase 1: live / 404, Phase 2: indexing, Report: PDF email)
 
-This script runs every day on GitHub's servers (even when your computer is off) and does three things: checks links for live/404, checks their indexing, and emails a PDF report of the run.
+This script runs every day on GitHub's servers (even when your computer is off) and does three things: checks links for live/404, checks their indexing, and emails a PDF report of the run. Phase 1 and Phase 2 run as separate scheduled jobs.
 
 ## Phase 1: Live / 404 check on the Backlinks tab
 
@@ -19,27 +19,26 @@ The script tries to open each page in this order — if the first method fails, 
 | Timeout or site down (5xx) | unchanged | unchanged | "Will try again tomorrow" |
 
 - **Daily retry:** any row whose last result was not confirmed (its note says "Manual check" or "Check by hand") is checked again in **every daily run** until Live or 404 is confirmed. Confirmed rows are re-checked every 7 days.
-- `Rejected` rows are skipped. A row with an empty URL is skipped.
-- Columns used: **Last checked** and **Auto check note** (created automatically if missing). The script never writes to your own **Notes** column.
+- `Pitched` and `Rejected` rows are skipped - nothing is published on them yet, so there is nothing to check. A row with an empty URL is skipped.
+- Columns used: **Last checked** and **Auto check note**. The script never writes to your own **Notes** column.
 
-## Phase 2: Indexing check — decided by the script itself, from search evidence
+## Phase 2: Indexing check - search evidence first, the browser extension completes the round
 
-Which rows are checked: **Live** links on the Backlinks tab whose Index status is not yet **Indexed**. Once a row is Indexed, its index checks stop (live checks continue). 404 rows are skipped.
+Which rows are checked: **Live** links on the Backlinks tab. Every backlink runs on its own dates: the live check happens within 24 hours (Phase 1), and indexing rounds start **7 days after the row's Date**. Once a row is Indexed, its index checks stop (live checks continue). Pitched and Rejected rows are left completely alone. **Social Bookmarking** rows are never index-checked (live check only).
 
-For every due row, the script searches the page's exact URL on **two separate sources: Bing** and **DuckDuckGo**. Each source answers: **FOUND** (the exact URL is in the results), **NOT_FOUND** (the search ran fine, the URL was not there), or **ERROR** (the search could not run — block/timeout).
+One round works like this:
 
-| Answers from the two sources | Index status | Note |
-|---|---|---|
-| FOUND + FOUND | **Indexed** | "Indexed — confirmed in web search (2 sources)." |
-| FOUND + ERROR | **Indexed** | "Indexed — confirmed in web search (1 source; other source unavailable)." |
-| FOUND + NOT_FOUND (disagreement) | unchanged | "Index check: conflicting search results — will re-check." — the row is checked again in the next run |
-| NOT_FOUND + NOT_FOUND, first time | unchanged | "Not found in web search yet (miss 1) — will re-check." — the row is checked again in the next run |
-| NOT_FOUND + NOT_FOUND, second time in a row | **Non-indexed** | "Non-indexed — not found in web search after repeated checks." |
-| ERROR + ERROR | unchanged, and no date is stamped | "Index check could not run — will retry." |
+1. **The script checks first.** It searches the page's exact URL on **Bing** and **DuckDuckGo**, two ways each (the exact URL, and a `site:` search). If the page is found anywhere, the row is set **Indexed** at once.
+2. **If it is not found**, the script only records its check in the Auto index note - it does not set Non-indexed itself.
+3. **The browser extension checks next** (the Backlink Checker extension in the owner's Chrome): Google and Bing, two ways each, then the same again an hour later. If the page is still not found, the extension sets **Non-indexed** from the combined record kept in the note.
+4. A Non-indexed row repeats the whole round every 7 days until it becomes Indexed. If a search errors or the sources disagree, that never counts as "not found" - the round simply stays open.
 
-Principle: a status changes only when the evidence supports it. If the evidence is incomplete or conflicting, the script does not guess — the row is simply checked again in the next run.
+Special cases:
 
-Two columns are used: **Last index check** and **Auto index note** (created automatically if missing). The script never writes to your own **Notes** column.
+- **Comment rows (Forum, and Community comments)** are not judged by search. Live means the owner's comment (pasted into the Target page column) is found in the thread; Indexed / Non-indexed then depends on whether that comment contains the link. A comment that is not found on two checks on different days marks the row 404.
+- **PDF Submission rows** are indexed through the same search rounds - unless the hosting site forbids indexing the file (an `X-Robots-Tag: noindex` header, or a robots.txt rule for its path). Then the check is skipped with a note and no status, and re-evaluated on the weekly pass.
+
+Two columns are used: **Last index check** and **Auto index note**. The script never adds columns or changes the sheet's layout: if one of its columns is missing, the tab is skipped and the run log says why. The script never writes to your own **Notes** column.
 
 ## What "Manual check" means
 
@@ -50,7 +49,7 @@ Two columns are used: **Last index check** and **Auto index note** (created auto
 
 ## Report: PDF email
 
-At the end of every run in which anything was checked, the script builds a **PDF report**: a plain-language summary (how many pages were checked, how many Live, how many 404, how many waiting for manual check, how many newly Indexed / Non-indexed) and a short table of the important rows. If nothing was checked, no email is sent.
+At the end of the Phase 2 run, if anything was checked that day, the script builds a **PDF report**: a plain-language summary (how many pages were checked, how many Live, how many 404, how many waiting for manual check, how many newly Indexed / Non-indexed) and a short table of the important rows. If nothing was checked, no email is sent.
 
 The email is sent only when all three secrets are set (see Setup below). The recipient's email address is **not printed anywhere** in the PDF or the email text.
 
@@ -67,7 +66,7 @@ The email is sent only when all three secrets are set (see Setup below). The rec
 
 ### B. GitHub
 1. On GitHub, create a **New repository**, name it `seo-link-checker`, keep it **Private**.
-2. Upload the files. Create `.github/workflows/link-check.yml` on GitHub via **Add file > Create new file** (the hidden folder does not upload by drag-and-drop).
+2. Upload the files. Create the workflow files under `.github/workflows/` (`link-check.yml` and `index-check.yml`) on GitHub via **Add file > Create new file** (the hidden folder does not upload by drag-and-drop).
 3. In the repo, create these secrets via **Settings > Secrets and variables > Actions > New repository secret**:
    - `SHEET_ID` = the ID from the Sheet's URL
    - `GOOGLE_SERVICE_ACCOUNT_JSON` = the full content of the downloaded `.json` file
@@ -75,7 +74,7 @@ The email is sent only when all three secrets are set (see Setup below). The rec
      - `REPORT_EMAIL_TO` = the email that should receive the report
      - `SMTP_USER` = the sending Gmail address
      - `SMTP_APP_PASSWORD` = that Gmail account's **App Password** (created under Google Account > Security > 2-Step Verification > App passwords; the normal password will not work)
-4. The three report secrets must also be written in the workflow file, in the `env:` of the `Check links and update the sheet` step:
+4. The three report secrets must also be written in the `index-check.yml` workflow file, in the `env:` of its check step (the report is sent at the end of the Phase 2 run):
    ```yaml
    REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
    SMTP_USER: ${{ secrets.SMTP_USER }}
@@ -84,7 +83,7 @@ The email is sent only when all three secrets are set (see Setup below). The rec
 5. **Actions** tab > **Backlink link checker** > **Run workflow**, tick `force` and run it.
 
 ### C. For Phase 2
-Nothing is needed. Phase 2 does not use the Search Console API; indexing is decided from search evidence, as in the table above.
+Nothing is needed. Phase 2 does not use the Search Console API; indexing follows the round described above, together with the Backlink Checker browser extension.
 
 ## Troubleshooting
 - `Missing secret`: the secret name must be exactly as written above.
