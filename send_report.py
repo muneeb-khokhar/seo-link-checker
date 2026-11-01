@@ -1,1 +1,197 @@
-IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwoiIiIKU0VPIExpbmsgQ2hlY2tlcjogdGhlIHJ1biByZXBvcnQuCgpSZWFkcyByZXBvcnRfZGF0YS5qc29uICh3cml0dGVuIGJ5IGNoZWNrX2xpbmtzLnB5IGFuZCBjaGVja19pbmRleC5weSBkdXJpbmcKdGhlIHJ1biksIGJ1aWxkcyByZXBvcnQucGRmIC0gYSBzaG9ydCBzdW1tYXJ5IGluIHBsYWluLCBzaW1wbGUgRW5nbGlzaCBwbHVzCm9uZSBzbWFsbCB0YWJsZSBwZXIgdGFiIC0gYW5kIGVtYWlscyBpdC4KCkVtYWlsIGlzIHNlbnQgb25seSB3aGVuIGFsbCB0aHJlZSBlbnZpcm9ubWVudCB2YXJpYWJsZXMgYXJlIHNldDoKICBSRVBPUlRfRU1BSUxfVE8gICAgIHdoZXJlIHRoZSByZXBvcnQgZ29lcwogIFNNVFBfVVNFUiAgICAgICAgICAgdGhlIEdtYWlsIGFkZHJlc3MgdGhhdCBzZW5kcyBpdAogIFNNVFBfQVBQX1BBU1NXT1JEICAgdGhhdCBhY2NvdW50J3MgR21haWwgQXBwIFBhc3N3b3JkCldpdGhvdXQgdGhlbSB0aGUgUERGIGlzIHN0aWxsIGJ1aWx0IGFuZCBrZXB0LCBhbmQgdGhlIHNlbmQgaXMgc2tpcHBlZC4KV2l0aCBEUllfUlVOIHNldCwgdGhlIFBERiBpcyBidWlsdCBidXQgbmV2ZXIgc2VudC4KClRoZSBQREYgYW5kIHRoZSBlbWFpbCBib2R5IG5ldmVyIHByaW50IHRoZSByZWNpcGllbnQncyBhZGRyZXNzLgoKUnVuIHN0YW5kYWxvbmU6ICBweXRob24gc2VuZF9yZXBvcnQucHkgWy0tZHJ5LXJ1bl0KIiIiCmltcG9ydCBqc29uCmltcG9ydCBvcwppbXBvcnQgc210cGxpYgppbXBvcnQgc3lzCmZyb20gZGF0ZXRpbWUgaW1wb3J0IGRhdGUKZnJvbSBlbWFpbC5tZXNzYWdlIGltcG9ydCBFbWFpbE1lc3NhZ2UKCkRBVEFfRklMRSA9IG9zLmVudmlyb24uZ2V0KCJSRVBPUlRfREFUQSIsICJyZXBvcnRfZGF0YS5qc29uIikKUERGX0ZJTEUgPSBvcy5lbnZpcm9uLmdldCgiUkVQT1JUX1BERiIsICJyZXBvcnQucGRmIikKCgojIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tCiMgRGF0YQojIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tCmRlZiBsb2FkX2RhdGEoKToKICAgIHRyeToKICAgICAgICB3aXRoIG9wZW4oREFUQV9GSUxFKSBhcyBmOgogICAgICAgICAgICBkYXRhID0ganNvbi5sb2FkKGYpCiAgICAgICAgcmV0dXJuIGRhdGEgaWYgaXNpbnN0YW5jZShkYXRhLCBkaWN0KSBlbHNlIHt9CiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIHJldHVybiB7fQoKCmRlZiBjb2xsZWN0KGRhdGEpOgogICAgIiIiRmxhdHRlbiB0aGUgdHdvIHBoYXNlcyBpbnRvIG9uZSBzaW1wbGUgdmlldyBmb3IgdGhlIHJlcG9ydC4iIiIKICAgIHAxID0gZGF0YS5nZXQoInBoYXNlMSIpIG9yIHt9CiAgICB0YWJzID0gW10KICAgIGlmIHAxOgogICAgICAgIHRhYnMuYXBwZW5kKHsKICAgICAgICAgICAgIm5hbWUiOiBwMS5nZXQoInRhYiIsICJCYWNrbGlua3MiKSwKICAgICAgICAgICAgInJvd3MiOiAoCiAgICAgICAgICAgICAgICBbKCJOb3cgbGl2ZSIsIHIuZ2V0KCJ1cmwiLCAiIiksIHIuZ2V0KCJub3RlIiwgIiIpKSBmb3IgciBpbiBwMS5nZXQoIm5ld19saXZlIiwgW10pXQogICAgICAgICAgICAgICAgKyBbKCJOb3cgZ29uZSAoNDA0KSIsIHIuZ2V0KCJ1cmwiLCAiIiksIHIuZ2V0KCJub3RlIiwgIiIpKSBmb3IgciBpbiBwMS5nZXQoIm5ld19nb25lIiwgW10pXQogICAgICAgICAgICAgICAgKyBbKCJOZWVkcyBtYW51YWwgY2hlY2siLCByLmdldCgidXJsIiwgIiIpLCByLmdldCgicmVhc29uIiwgIiIpKSBmb3IgciBpbiBwMS5nZXQoIm1hbnVhbF9yb3dzIiwgW10pXQogICAgICAgICAgICApLAogICAgICAgIH0pCiAgICBwaGFzZTIgPSAoZGF0YS5nZXQoInBoYXNlMiIpIG9yIHt9KS5nZXQoInRhYnMiKSBvciB7fQogICAgZm9yIG5hbWUsIHRhYiBpbiBwaGFzZTIuaXRlbXMoKToKICAgICAgICB0YWJzLmFwcGVuZCh7CiAgICAgICAgICAgICJuYW1lIjogbmFtZSwKICAgICAgICAgICAgInJvd3MiOiAoCiAgICAgICAgICAgICAgICBbKCJOZXdseSBpbmRleGVkIiwgci5nZXQoInVybCIsICIiKSwgIiIpIGZvciByIGluIHRhYi5nZXQoImluZGV4ZWRfcm93cyIsIFtdKV0KICAgICAgICAgICAgICAgICsgWygiTmV3bHkgbWFya2VkIG5vdCBpbmRleGVkIiwgci5nZXQoInVybCIsICIiKSwgIiIpIGZvciByIGluIHRhYi5nZXQoIm5vbl9pbmRleGVkX3Jvd3MiLCBbXSldCiAgICAgICAgICAgICAgICArIFsoIlN0aWxsIHdhaXRpbmciLCByLmdldCgidXJsIiwgIiIpLCByLmdldCgicmVhc29uIiwgIiIpKSBmb3IgciBpbiB0YWIuZ2V0KCJ3YWl0aW5nX3Jvd3MiLCBbXSldCiAgICAgICAgICAgICksCiAgICAgICAgfSkKICAgIHRvdGFscyA9IHsKICAgICAgICAiY2hlY2tlZCI6IGludChwMS5nZXQoImNoZWNrZWQiLCAwKSkgKyBzdW0oaW50KHQuZ2V0KCJjaGVja2VkIiwgMCkpIGZvciB0IGluIHBoYXNlMi52YWx1ZXMoKSksCiAgICAgICAgImxpdmUiOiBpbnQocDEuZ2V0KCJsaXZlIiwgMCkpLAogICAgICAgICJnb25lIjogaW50KHAxLmdldCgiZ29uZSIsIDApKSwKICAgICAgICAibWFudWFsIjogbGVuKHAxLmdldCgibWFudWFsX3Jvd3MiLCBbXSkpLAogICAgICAgICJuZXdfaW5kZXhlZCI6IHN1bShsZW4odC5nZXQoImluZGV4ZWRfcm93cyIsIFtdKSkgZm9yIHQgaW4gcGhhc2UyLnZhbHVlcygpKSwKICAgICAgICAibmV3X25vbl9pbmRleGVkIjogc3VtKGxlbih0LmdldCgibm9uX2luZGV4ZWRfcm93cyIsIFtdKSkgZm9yIHQgaW4gcGhhc2UyLnZhbHVlcygpKSwKICAgICAgICAid2FpdGluZyI6IHN1bShpbnQodC5nZXQoIndhaXRpbmciLCAwKSkgZm9yIHQgaW4gcGhhc2UyLnZhbHVlcygpKSwKICAgIH0KICAgIG1hbnVhbF9yb3dzID0gbGlzdChwMS5nZXQoIm1hbnVhbF9yb3dzIiwgW10pKQogICAgcmV0dXJuIHRvdGFscywgdGFicywgbWFudWFsX3Jvd3MKCgpkZWYgc3VtbWFyeV9saW5lcyh0b3RhbHMsIHJ1bl9kYXRlKToKICAgIHJldHVybiBbCiAgICAgICAgIkJhY2tsaW5rIENoZWNrIFJlcG9ydCDigJQgJXMiICUgcnVuX2RhdGUsCiAgICAgICAgIiIsCiAgICAgICAgIlBhZ2VzIGNoZWNrZWQ6ICVkIiAlIHRvdGFsc1siY2hlY2tlZCJdLAogICAgICAgICJMaXZlIGxpbmtzOiAlZCIgJSB0b3RhbHNbImxpdmUiXSwKICAgICAgICAiR29uZSAoNDA0KTogJWQiICUgdG90YWxzWyJnb25lIl0sCiAgICAgICAgIk5lZWRzIG1hbnVhbCBjaGVjazogJWQiICUgdG90YWxzWyJtYW51YWwiXSwKICAgICAgICAiTmV3bHkgaW5kZXhlZDogJWQiICUgdG90YWxzWyJuZXdfaW5kZXhlZCJdLAogICAgICAgICJOZXdseSBtYXJrZWQgbm90IGluZGV4ZWQ6ICVkIiAlIHRvdGFsc1sibmV3X25vbl9pbmRleGVkIl0sCiAgICAgICAgIlN0aWxsIHdhaXRpbmcgdG8gYmUgaW5kZXhlZDogJWQiICUgdG90YWxzWyJ3YWl0aW5nIl0sCiAgICBdCgoKIyAtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLQojIFBERgojIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tCmRlZiBidWlsZF9wZGYoZGF0YSwgdG90YWxzLCBydW5fZGF0ZSwgcGF0aD1QREZfRklMRSk6CiAgICBmcm9tIHJlcG9ydGxhYi5saWIgaW1wb3J0IGNvbG9ycwogICAgZnJvbSByZXBvcnRsYWIubGliLnBhZ2VzaXplcyBpbXBvcnQgQTQKICAgIGZyb20gcmVwb3J0bGFiLmxpYi5zdHlsZXMgaW1wb3J0IGdldFNhbXBsZVN0eWxlU2hlZXQKICAgIGZyb20gcmVwb3J0bGFiLmxpYi51bml0cyBpbXBvcnQgbW0KICAgIGZyb20gcmVwb3J0bGFiLnBsYXR5cHVzIGltcG9ydCAoUGFyYWdyYXBoLCBTaW1wbGVEb2NUZW1wbGF0ZSwgU3BhY2VyLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICBUYWJsZSwgVGFibGVTdHlsZSkKCiAgICBfdG90YWxzLCB0YWJzLCBtYW51YWxfcm93cyA9IGNvbGxlY3QoZGF0YSkKICAgIHN0eWxlcyA9IGdldFNhbXBsZVN0eWxlU2hlZXQoKQogICAgc21hbGwgPSBzdHlsZXNbIkJvZHlUZXh0Il0KICAgIHNtYWxsLmZvbnRTaXplID0gOAogICAgc21hbGwubGVhZGluZyA9IDEwCgogICAgc3RvcnkgPSBbUGFyYWdyYXBoKCJCYWNrbGluayBDaGVjayBSZXBvcnQiLCBzdHlsZXNbIlRpdGxlIl0pLAogICAgICAgICAgICAgUGFyYWdyYXBoKCJEYXRlOiAlcyIgJSBydW5fZGF0ZSwgc3R5bGVzWyJOb3JtYWwiXSksIFNwYWNlcigxLCA2ICogbW0pLAogICAgICAgICAgICAgUGFyYWdyYXBoKCJTdW1tYXJ5Iiwgc3R5bGVzWyJIZWFkaW5nMiJdKV0KICAgIGZvciBsaW5lIGluIHN1bW1hcnlfbGluZXModG90YWxzLCBydW5fZGF0ZSlbMjpdOgogICAgICAgIHN0b3J5LmFwcGVuZChQYXJhZ3JhcGgobGluZSwgc3R5bGVzWyJOb3JtYWwiXSkpCiAgICBzdG9yeS5hcHBlbmQoU3BhY2VyKDEsIDYgKiBtbSkpCgogICAgZm9yIHRhYiBpbiB0YWJzOgogICAgICAgIGlmIG5vdCB0YWJbInJvd3MiXToKICAgICAgICAgICAgY29udGludWUKICAgICAgICBzdG9yeS5hcHBlbmQoUGFyYWdyYXBoKHRhYlsibmFtZSJdLCBzdHlsZXNbIkhlYWRpbmcyIl0pKQogICAgICAgIHJvd3MgPSBbW1BhcmFncmFwaCgiPGI+UmVzdWx0PC9iPiIsIHNtYWxsKSwgUGFyYWdyYXBoKCI8Yj5QYWdlPC9iPiIsIHNtYWxsKSwKICAgICAgICAgICAgICAgICBQYXJhZ3JhcGgoIjxiPkRldGFpbDwvYj4iLCBzbWFsbCldXQogICAgICAgIGZvciByZXN1bHQsIHVybCwgZGV0YWlsIGluIHRhYlsicm93cyJdOgogICAgICAgICAgICByb3dzLmFwcGVuZChbUGFyYWdyYXBoKHJlc3VsdCwgc21hbGwpLCBQYXJhZ3JhcGgodXJsLCBzbWFsbCksIFBhcmFncmFwaChkZXRhaWwsIHNtYWxsKV0pCiAgICAgICAgdGFibGUgPSBUYWJsZShyb3dzLCBjb2xXaWR0aHM9WzMyICogbW0sIDc4ICogbW0sIDcwICogbW1dLCByZXBlYXRSb3dzPTEpCiAgICAgICAgdGFibGUuc2V0U3R5bGUoVGFibGVTdHlsZShbCiAgICAgICAgICAgICgiR1JJRCIsICgwLCAwKSwgKC0xLCAtMSksIDAuNCwgY29sb3JzLmdyZXkpLAogICAgICAgICAgICAoIkJBQ0tHUk9VTkQiLCAoMCwgMCksICgtMSwgMCksIGNvbG9ycy5IZXhDb2xvcigiI2U4ZWRmMyIpKSwKICAgICAgICAgICAgKCJWQUxJR04iLCAoMCwgMCksICgtMSwgLTEpLCAiVE9QIiksCiAgICAgICAgXSkpCiAgICAgICAgc3RvcnkuYXBwZW5kKHRhYmxlKQogICAgICAgIHN0b3J5LmFwcGVuZChTcGFjZXIoMSwgNiAqIG1tKSkKCiAgICBzdG9yeS5hcHBlbmQoUGFyYWdyYXBoKCJOZWVkcyBtYW51YWwgY2hlY2siLCBzdHlsZXNbIkhlYWRpbmcyIl0pKQogICAgaWYgbWFudWFsX3Jvd3M6CiAgICAgICAgZm9yIHIgaW4gbWFudWFsX3Jvd3M6CiAgICAgICAgICAgIHN0b3J5LmFwcGVuZChQYXJhZ3JhcGgoIiVzIOKAlCAlcyIgJSAoci5nZXQoInVybCIsICIiKSwgci5nZXQoInJlYXNvbiIsICIiKSksIHN0eWxlc1siTm9ybWFsIl0pKQogICAgZWxzZToKICAgICAgICBzdG9yeS5hcHBlbmQoUGFyYWdyYXBoKCJOb25lIiwgc3R5bGVzWyJOb3JtYWwiXSkpCgogICAgZG9jID0gU2ltcGxlRG9jVGVtcGxhdGUocGF0aCwgcGFnZXNpemU9QTQsCiAgICAgICAgICAgICAgICAgICAgICAgICAgICBsZWZ0TWFyZ2luPTE1ICogbW0sIHJpZ2h0TWFyZ2luPTE1ICogbW0sCiAgICAgICAgICAgICAgICAgICAgICAgICAgICB0b3BNYXJnaW49MTUgKiBtbSwgYm90dG9tTWFyZ2luPTE1ICogbW0pCiAgICBkb2MuYnVpbGQoc3RvcnkpCiAgICByZXR1cm4gcGF0aAoKCiMgLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0KIyBFbWFpbAojIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tCmRlZiBzZW5kX2VtYWlsKHRvdGFscywgcnVuX2RhdGUsIHBkZl9wYXRoKToKICAgIHRvID0gb3MuZW52aXJvbi5nZXQoIlJFUE9SVF9FTUFJTF9UTyIsICIiKS5zdHJpcCgpCiAgICB1c2VyID0gb3MuZW52aXJvbi5nZXQoIlNNVFBfVVNFUiIsICIiKS5zdHJpcCgpCiAgICBwYXNzd29yZCA9IG9zLmVudmlyb24uZ2V0KCJTTVRQX0FQUF9QQVNTV09SRCIsICIiKS5zdHJpcCgpCiAgICBpZiBub3QgKHRvIGFuZCB1c2VyIGFuZCBwYXNzd29yZCk6CiAgICAgICAgcHJpbnQoIlJlcG9ydCBlbWFpbCBub3QgY29uZmlndXJlZCDigJQgc2tpcHBlZC4iKQogICAgICAgIHJldHVybiBGYWxzZQogICAgbXNnID0gRW1haWxNZXNzYWdlKCkKICAgIG1zZ1siU3ViamVjdCJdID0gIkJhY2tsaW5rIENoZWNrIFJlcG9ydCDigJQgJXMiICUgcnVuX2RhdGUKICAgIG1zZ1siRnJvbSJdID0gdXNlcgogICAgbXNnWyJUbyJdID0gdG8KICAgIG1zZy5zZXRfY29udGVudCgiXG4iLmpvaW4oc3VtbWFyeV9saW5lcyh0b3RhbHMsIHJ1bl9kYXRlKSkgKwogICAgICAgICAgICAgICAgICAgICJcblxuVGhlIGZ1bGwgcmVwb3J0IGlzIGF0dGFjaGVkIGFzIGEgUERGLlxuIikKICAgIHdpdGggb3BlbihwZGZfcGF0aCwgInJiIikgYXMgZjoKICAgICAgICBtc2cuYWRkX2F0dGFjaG1lbnQoZi5yZWFkKCksIG1haW50eXBlPSJhcHBsaWNhdGlvbiIsIHN1YnR5cGU9InBkZiIsIGZpbGVuYW1lPSJyZXBvcnQucGRmIikKICAgIHdpdGggc210cGxpYi5TTVRQKCJzbXRwLmdtYWlsLmNvbSIsIDU4NywgdGltZW91dD0zMCkgYXMgc2VydmVyOgogICAgICAgIHNlcnZlci5zdGFydHRscygpCiAgICAgICAgc2VydmVyLmxvZ2luKHVzZXIsIHBhc3N3b3JkKQogICAgICAgIHNlcnZlci5zZW5kX21lc3NhZ2UobXNnKQogICAgcHJpbnQoIlJlcG9ydCBlbWFpbGVkLiIpCiAgICByZXR1cm4gVHJ1ZQoKCmRlZiBtYWluKGRyeV9ydW49Tm9uZSk6CiAgICBpZiBkcnlfcnVuIGlzIE5vbmU6CiAgICAgICAgZHJ5X3J1biA9IChvcy5lbnZpcm9uLmdldCgiRFJZX1JVTiIsICIiKS5sb3dlcigpIGluICgidHJ1ZSIsICIxIiwgInllcyIpCiAgICAgICAgICAgICAgICAgICBvciAiLS1kcnktcnVuIiBpbiBzeXMuYXJndikKICAgIGRhdGEgPSBsb2FkX2RhdGEoKQogICAgdG90YWxzLCBfdGFicywgX21hbnVhbCA9IGNvbGxlY3QoZGF0YSkKICAgIGlmIHRvdGFsc1siY2hlY2tlZCJdID09IDA6CiAgICAgICAgcHJpbnQoIk5vdGhpbmcgY2hlY2tlZCDigJQgbm8gcmVwb3J0IGVtYWlsLiIpCiAgICAgICAgcmV0dXJuIDAKICAgIHJ1bl9kYXRlID0gZGF0ZS50b2RheSgpLmlzb2Zvcm1hdCgpCiAgICBwZGZfcGF0aCA9IGJ1aWxkX3BkZihkYXRhLCB0b3RhbHMsIHJ1bl9kYXRlKQogICAgcHJpbnQoIlJlcG9ydCBidWlsdDogJXMiICUgcGRmX3BhdGgpCiAgICBpZiBkcnlfcnVuOgogICAgICAgIHByaW50KCJEUlkgUlVOOiByZXBvcnQgYnVpbHQsIGVtYWlsIG5vdCBzZW50LiIpCiAgICAgICAgcmV0dXJuIDAKICAgIHRyeToKICAgICAgICBzZW5kX2VtYWlsKHRvdGFscywgcnVuX2RhdGUsIHBkZl9wYXRoKQogICAgZXhjZXB0IEV4Y2VwdGlvbiBhcyBlOgogICAgICAgIHByaW50KCJSZXBvcnQgZW1haWwgZmFpbGVkOiAlczogJXMiICUgKHR5cGUoZSkuX19uYW1lX18sIGUpKQogICAgcmV0dXJuIDAKCgppZiBfX25hbWVfXyA9PSAiX19tYWluX18iOgogICAgc3lzLmV4aXQobWFpbigpKQo=
+#!/usr/bin/env python3
+"""
+SEO Link Checker: the run report.
+
+Reads report_data.json (written by check_links.py and check_index.py during
+the run), builds report.pdf - a short summary in plain, simple English plus
+one small table per tab - and emails it.
+
+Email is sent only when all three environment variables are set:
+  REPORT_EMAIL_TO     where the report goes
+  SMTP_USER           the Gmail address that sends it
+  SMTP_APP_PASSWORD   that account's Gmail App Password
+Without them the PDF is still built and kept, and the send is skipped.
+With DRY_RUN set, the PDF is built but never sent.
+
+The PDF and the email body never print the recipient's address.
+
+Run standalone:  python send_report.py [--dry-run]
+"""
+import json
+import os
+import smtplib
+import sys
+from datetime import date
+from email.message import EmailMessage
+
+DATA_FILE = os.environ.get("REPORT_DATA", "report_data.json")
+PDF_FILE = os.environ.get("REPORT_PDF", "report.pdf")
+
+
+# --------------------------------------------------------------------------
+# Data
+# --------------------------------------------------------------------------
+def load_data():
+    try:
+        with open(DATA_FILE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def collect(data):
+    """Flatten the two phases into one simple view for the report."""
+    p1 = data.get("phase1") or {}
+    tabs = []
+    if p1:
+        tabs.append({
+            "name": p1.get("tab", "Backlinks"),
+            "rows": (
+                [("Now live", r.get("url", ""), r.get("note", "")) for r in p1.get("new_live", [])]
+                + [("Now gone (404)", r.get("url", ""), r.get("note", "")) for r in p1.get("new_gone", [])]
+                + [("Needs manual check", r.get("url", ""), r.get("reason", "")) for r in p1.get("manual_rows", [])]
+            ),
+        })
+    phase2 = (data.get("phase2") or {}).get("tabs") or {}
+    for name, tab in phase2.items():
+        tabs.append({
+            "name": name,
+            "rows": (
+                [("Newly indexed", r.get("url", ""), "") for r in tab.get("indexed_rows", [])]
+                + [("Newly marked not indexed", r.get("url", ""), "") for r in tab.get("non_indexed_rows", [])]
+                + [("Still waiting", r.get("url", ""), r.get("reason", "")) for r in tab.get("waiting_rows", [])]
+            ),
+        })
+    totals = {
+        "checked": int(p1.get("checked", 0)) + sum(int(t.get("checked", 0)) for t in phase2.values()),
+        "live": int(p1.get("live", 0)),
+        "gone": int(p1.get("gone", 0)),
+        "manual": len(p1.get("manual_rows", [])),
+        "new_indexed": sum(len(t.get("indexed_rows", [])) for t in phase2.values()),
+        "new_non_indexed": sum(len(t.get("non_indexed_rows", [])) for t in phase2.values()),
+        "waiting": sum(int(t.get("waiting", 0)) for t in phase2.values()),
+    }
+    manual_rows = list(p1.get("manual_rows", []))
+    return totals, tabs, manual_rows
+
+
+def summary_lines(totals, run_date):
+    return [
+        "Backlink Check Report — %s" % run_date,
+        "",
+        "Pages checked: %d" % totals["checked"],
+        "Live links: %d" % totals["live"],
+        "Gone (404): %d" % totals["gone"],
+        "Needs manual check: %d" % totals["manual"],
+        "Newly indexed: %d" % totals["new_indexed"],
+        "Newly marked not indexed: %d" % totals["new_non_indexed"],
+        "Still waiting to be indexed: %d" % totals["waiting"],
+    ]
+
+
+# --------------------------------------------------------------------------
+# PDF
+# --------------------------------------------------------------------------
+def build_pdf(data, totals, run_date, path=PDF_FILE):
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (Paragraph, SimpleDocTemplate, Spacer,
+                                    Table, TableStyle)
+
+    _totals, tabs, manual_rows = collect(data)
+    styles = getSampleStyleSheet()
+    small = styles["BodyText"]
+    small.fontSize = 8
+    small.leading = 10
+
+    story = [Paragraph("Backlink Check Report", styles["Title"]),
+             Paragraph("Date: %s" % run_date, styles["Normal"]), Spacer(1, 6 * mm),
+             Paragraph("Summary", styles["Heading2"])]
+    for line in summary_lines(totals, run_date)[2:]:
+        story.append(Paragraph(line, styles["Normal"]))
+    story.append(Spacer(1, 6 * mm))
+
+    for tab in tabs:
+        if not tab["rows"]:
+            continue
+        story.append(Paragraph(tab["name"], styles["Heading2"]))
+        rows = [[Paragraph("<b>Result</b>", small), Paragraph("<b>Page</b>", small),
+                 Paragraph("<b>Detail</b>", small)]]
+        for result, url, detail in tab["rows"]:
+            rows.append([Paragraph(result, small), Paragraph(url, small), Paragraph(detail, small)])
+        table = Table(rows, colWidths=[32 * mm, 78 * mm, 70 * mm], repeatRows=1)
+        table.setStyle(TableStyle([
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8edf3")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ]))
+        story.append(table)
+        story.append(Spacer(1, 6 * mm))
+
+    story.append(Paragraph("Needs manual check", styles["Heading2"]))
+    if manual_rows:
+        for r in manual_rows:
+            story.append(Paragraph("%s — %s" % (r.get("url", ""), r.get("reason", "")), styles["Normal"]))
+    else:
+        story.append(Paragraph("None", styles["Normal"]))
+
+    doc = SimpleDocTemplate(path, pagesize=A4,
+                            leftMargin=15 * mm, rightMargin=15 * mm,
+                            topMargin=15 * mm, bottomMargin=15 * mm)
+    doc.build(story)
+    return path
+
+
+# --------------------------------------------------------------------------
+# Email
+# --------------------------------------------------------------------------
+def send_email(totals, run_date, pdf_path):
+    to = os.environ.get("REPORT_EMAIL_TO", "").strip()
+    user = os.environ.get("SMTP_USER", "").strip()
+    password = os.environ.get("SMTP_APP_PASSWORD", "").strip()
+    if not (to and user and password):
+        print("Report email not configured — skipped.")
+        return False
+    msg = EmailMessage()
+    msg["Subject"] = "Backlink Check Report — %s" % run_date
+    msg["From"] = user
+    msg["To"] = to
+    msg.set_content("\n".join(summary_lines(totals, run_date)) +
+                    "\n\nThe full report is attached as a PDF.\n")
+    with open(pdf_path, "rb") as f:
+        msg.add_attachment(f.read(), maintype="application", subtype="pdf", filename="report.pdf")
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
+        server.starttls()
+        server.login(user, password)
+        server.send_message(msg)
+    print("Report emailed.")
+    return True
+
+
+def main(dry_run=None):
+    if dry_run is None:
+        dry_run = (os.environ.get("DRY_RUN", "").lower() in ("true", "1", "yes")
+                   or "--dry-run" in sys.argv)
+    data = load_data()
+    totals, _tabs, _manual = collect(data)
+    if totals["checked"] == 0:
+        print("Nothing checked — no report email.")
+        return 0
+    run_date = date.today().isoformat()
+    pdf_path = build_pdf(data, totals, run_date)
+    print("Report built: %s" % pdf_path)
+    if dry_run:
+        print("DRY RUN: report built, email not sent.")
+        return 0
+    try:
+        send_email(totals, run_date, pdf_path)
+    except Exception as e:
+        print("Report email failed: %s: %s" % (type(e).__name__, e))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
