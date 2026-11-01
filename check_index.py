@@ -38,6 +38,7 @@ report step runs (see send_report.py). A report failure never fails the run.
 import re
 import time
 from collections import Counter
+from datetime import date, timedelta
 from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
@@ -349,13 +350,46 @@ def _sitemap_locs(text):
     return [m.strip() for m in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", text or "")]
 
 
-def pick_sitemap_children(child_urls, cap_dated=12, cap_plain=4):
+_MONTHS_SHORT = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+                 "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+
+
+def parse_sheet_date(raw):
+    """A sheet date cell ('29-Oct-2026', '2026-10-29', '29/10/2026') as
+    'YYYYMMDD'; '' when it cannot be understood."""
+    text = (raw or "").strip()
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if m:
+        return "%04d%02d%02d" % (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = re.match(r"^(\d{1,2})[-/ ]([A-Za-z]{3,})[-/ ](\d{4})", text)
+    if m and m.group(2)[:3].lower() in _MONTHS_SHORT:
+        return "%04d%02d%02d" % (int(m.group(3)), _MONTHS_SHORT[m.group(2)[:3].lower()], int(m.group(1)))
+    m = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4})", text)
+    if m:
+        return "%04d%02d%02d" % (int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    return ""
+
+
+def sitemap_window_days(created_ymd):
+    """The sitemap days to look at for a page created on `created_ymd`
+    ('YYYYMMDD'): the day itself first, then the days around it — 2
+    days before (early listing, time zones) and 7 days after (sitemap
+    generation often lags) — nearest first."""
+    if not re.match(r"^\d{8}$", created_ymd or ""):
+        return []
+    base = date(int(created_ymd[:4]), int(created_ymd[4:6]), int(created_ymd[6:8]))
+    return [(base + timedelta(days=o)).strftime("%Y%m%d")
+            for o in (0, 1, -1, 2, -2, 3, 4, 5, 6, 7)]
+
+
+def pick_sitemap_children(child_urls, cap_dated=12, cap_plain=4, window_days=None):
     """(selected, complete) — which child sitemaps of an index to read.
-    Dated children (posts-2026-10-29.xml) are read newest first: a
-    recently added page can only be in a recent file. Reads are capped
-    so a platform index with tens of thousands of children stays
-    practical; `complete` is true only when every child is selected,
-    which is what a firm NOT_LISTED answer requires."""
+    Without a window: dated children (posts-2026-10-29.xml) newest
+    first, capped. With a window (from the sheet's creation date): only
+    the dated children inside the window — a page cannot be listed
+    before it existed — nearest day first, post-named files first
+    within a day. `complete` is what a firm NOT_LISTED answer
+    requires."""
     dated, plain = [], []
     for u in child_urls or []:
         m = re.search(r"(\d{4})-(\d{2})-(\d{2})", u)
@@ -363,12 +397,20 @@ def pick_sitemap_children(child_urls, cap_dated=12, cap_plain=4):
             dated.append((m.group(1) + m.group(2) + m.group(3), u))
         else:
             plain.append(u)
-    dated.sort(key=lambda x: x[0], reverse=True)
-    selected = [u for _, u in dated[:cap_dated]] + plain[:cap_plain]
-    return selected, len(selected) == len(child_urls or [])
+    if window_days:
+        in_window = [x for x in dated if x[0] in window_days]
+        in_window.sort(key=lambda x: (window_days.index(x[0]), 0 if "post" in x[1] else 1))
+        picked_dated = [u for _, u in in_window[:24]]
+        dated_covered = len(picked_dated) == len(in_window)
+    else:
+        dated.sort(key=lambda x: x[0], reverse=True)
+        picked_dated = [u for _, u in dated[:cap_dated]]
+        dated_covered = len(picked_dated) == len(dated)
+    picked_plain = plain[:cap_plain]
+    return picked_dated + picked_plain, dated_covered and len(picked_plain) == len(plain)
 
 
-def _sitemap_entry_outcome(entry_url, url):
+def _sitemap_entry_outcome(entry_url, url, window_days=None):
     """LISTED / NOT_LISTED / PARTIAL / UNREADABLE for one sitemap
     location. An index is followed one level."""
     status, text = _get(entry_url)
@@ -383,7 +425,7 @@ def _sitemap_entry_outcome(entry_url, url):
         return "LISTED"
     if "<sitemapindex" not in text:
         return "NOT_LISTED"
-    selected, complete = pick_sitemap_children(_sitemap_locs(text))
+    selected, complete = pick_sitemap_children(_sitemap_locs(text), window_days=window_days)
     for child in selected:
         c_status, c_text = _get(child)
         if c_status != 200:
@@ -393,7 +435,7 @@ def _sitemap_entry_outcome(entry_url, url):
     return "NOT_LISTED" if complete else "PARTIAL"
 
 
-def sitemap_state(url, entries=None):
+def sitemap_state(url, entries=None, created_raw=""):
     """LISTED / NOT_LISTED / PARTIAL / UNKNOWN — whether the page
     appears in the site's sitemap, read from the locations robots.txt
     declares (or /sitemap.xml when it declares none). A sitemap lists
@@ -407,9 +449,10 @@ def sitemap_state(url, entries=None):
     if not entries:
         p = urlparse(url)
         entries = ["%s://%s/sitemap.xml" % (p.scheme, p.netloc)]
+    window_days = sitemap_window_days(parse_sheet_date(created_raw))
     saw_complete = saw_partial = saw_unreadable = False
     for entry in entries[:2]:
-        r = _sitemap_entry_outcome(entry, url)
+        r = _sitemap_entry_outcome(entry, url, window_days)
         if r == "LISTED":
             return "LISTED"
         if r == "NOT_LISTED":
@@ -425,7 +468,7 @@ def sitemap_state(url, entries=None):
     return "UNKNOWN"
 
 
-def page_explainer(url):
+def page_explainer(url, created_raw=""):
     """Explanation suffix for a not-found note. Every diagnostic that
     runs ends in a written outcome — a fact, or an explicit 'could not
     be read' — never silence."""
@@ -435,13 +478,16 @@ def page_explainer(url):
         out += " The site robots.txt blocks this page from crawlers, which can prevent indexing."
     elif blocked is None:
         out += " The site robots.txt could not be read."
-    sm = sitemap_state(url, entries)
+    sm = sitemap_state(url, entries, created_raw)
     if sm == "LISTED":
         out += " The page is listed in the site sitemap."
     elif sm == "NOT_LISTED":
         out += " The page is not listed in the site sitemap, which can prevent indexing."
     elif sm == "PARTIAL":
-        out += " The page was not found in the most recent site sitemap files."
+        if parse_sheet_date(created_raw):
+            out += " The page was not found in the site sitemap files around its creation date."
+        else:
+            out += " The page was not found in the most recent site sitemap files."
     else:
         out += " The site sitemap could not be read, so its listing could not be confirmed."
     return out
@@ -522,6 +568,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         "url": find_col(rows[hdr_i], cfg["url"]),
         "status": find_col(rows[hdr_i], cfg["status"]),
         "index": find_col(rows[hdr_i], "Index status"),
+        "date": find_col(rows[hdr_i], "Date"),
     }
     cols, width = ensure_columns(ws, rows, hdr_i, [("last", "Last index check"), ("note", "Auto index note")], dry_run)
     cols.update(base)
@@ -579,8 +626,9 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         elif missing:
             m = _MISS.search(note_now)
             miss = (int(m.group(1)) if m else 0) + 1
+            created_raw = row[cols["date"]].strip() if cols.get("date") is not None else ""
             try:
-                suffix = explainer(url)
+                suffix = explainer(url, created_raw)
             except Exception:
                 suffix = ""
             if miss < 2:
