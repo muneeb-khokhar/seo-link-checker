@@ -371,6 +371,130 @@ def forum_scan(html, base_url, target):
     return False, link_found, plain_nofollow
 
 
+_URL_IN_TEXT = re.compile(r"https?://[^\s\)\]\"'<>|]+|www\.[^\s\)\]\"'<>|]+")
+
+
+def norm_words(text):
+    """Text reduced to its bare words: links removed, punctuation and
+    case folded, whitespace single-spaced. Two copies of the same
+    comment - one pasted into the sheet, one rendered on a site - meet
+    here even when their formatting differs completely."""
+    text = _URL_IN_TEXT.sub(" ", str(text or ""))
+    text = re.sub(r"[^a-z0-9 ]+", " ", text.lower())
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def comment_key(target_text):
+    """The searchable form of the owner's pasted comment (its internal
+    link deliberately stripped - the link is judged only after the
+    comment itself has been found). '' when too little text remains to
+    identify a comment by."""
+    key = norm_words(target_text)
+    return key if len(key) >= 10 else ""
+
+
+def _key_variants(key):
+    variants = [key]
+    if len(key) > 120:
+        variants.append(key[:120])
+    if len(key) > 60:
+        variants.append(key[:60])
+    return variants
+
+
+def brand_hosts(project, text):
+    """The domains that count as the owner's link: the brand's own
+    domain (from the Project name) plus any domain written in the
+    pasted comment itself."""
+    hosts = set()
+    p = (project or "").lower()
+    if "premium" in p:
+        hosts.add("premiumcustomshippingboxes.com")
+    if "xcentric" in p:
+        hosts.add("xcentricservices.com")
+    for m in _URL_IN_TEXT.finditer(text or ""):
+        h = host_of(m.group(0))
+        if h:
+            hosts.add(h)
+    return hosts
+
+
+def find_comment_by_text(html, base_url, key, hosts):
+    """Locate the owner's comment by its words. Returns
+    (found, link_found, nofollow): the smallest page element whose
+    words contain the comment, and whether that element holds a link
+    to one of the owner's hosts."""
+    if not key:
+        return False, False, False
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")
+    except Exception:
+        return False, False, False
+    variants = _key_variants(key)
+    best, best_len = None, None
+    for el in soup.find_all(True):
+        if el.name in ("script", "style", "a", "span", "b", "i", "em",
+                       "strong", "u", "small", "sub", "sup"):
+            continue
+        raw = el.get_text(" ")
+        if len(raw) > len(key) * 8 + 600:
+            continue
+        txt = norm_words(raw)
+        if any(v in txt for v in variants):
+            if best_len is None or len(txt) < best_len:
+                best, best_len = el, len(txt)
+    if best is None:
+        return False, False, False
+    for a in best.find_all("a", href=True):
+        if host_of(urljoin(base_url, a["href"].strip())) in hosts:
+            rel = a.get("rel") or []
+            rel = " ".join(rel) if isinstance(rel, list) else str(rel)
+            return True, True, "nofollow" in rel.lower()
+    return True, False, False
+
+
+def next_page_url(html, base_url, visited):
+    """The thread's next-page link (rel=next, or a link whose text is
+    Next / » / ›), as an absolute URL not yet visited - or None."""
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")
+    except Exception:
+        return None
+    for a in soup.find_all("a", href=True):
+        rel = a.get("rel") or []
+        rel = " ".join(rel) if isinstance(rel, list) else str(rel)
+        label = norm_words(a.get_text(" "))
+        if "next" in rel.lower() or label in ("next", "next page", "›", "»", "older", "older posts"):
+            u = urljoin(base_url, a["href"].strip())
+            if u not in visited and host_of(u) == host_of(base_url):
+                return u
+    return None
+
+
+def comment_search(url, key, hosts, max_pages=10):
+    """Walk the thread page by page (following next-page links) until
+    the owner's comment is found. Returns (found, link_found, nofollow,
+    pages_seen), or None when no page could be fetched at all."""
+    visited = set()
+    current = url
+    seen_any = False
+    for _ in range(max_pages):
+        if not current or current in visited:
+            break
+        visited.add(current)
+        r, _err = fetch(current)
+        if r is None or r.status_code != 200 or "html" not in r.headers.get("Content-Type", "").lower():
+            break
+        seen_any = True
+        found, link, nf = find_comment_by_text(r.text, r.url or current, key, hosts)
+        if found:
+            return True, link, nf, len(visited)
+        current = next_page_url(r.text, r.url or current, visited)
+    if not seen_any:
+        return None
+    return False, False, False, len(visited)
+
+
 def forum_verdict_from_html(html, final_url, target, via_browser=False):
     """Verdict for a Type = Forum row from one fetched page, or None when
     the page holds no target link at all (the ladder then continues -
@@ -523,16 +647,44 @@ def pdf_verdict(url, target):
     }
 
 
-def check_link(url, target, forum=False, community=False):
+def check_link(url, target, forum=False, community=False, comment_mode=False, hosts=None):
     """Return {"result": live|gone|manual|retry, "note": text}.
     forum=True for Type = Forum rows, whose link must be found inside a
     comment / reply area - see forum_scan. community=True for Type =
     Community rows, whose link may sit in the owner's own post (a normal
-    link) or in their comment (then the comment rule decides)."""
+    link) or in their comment (then the comment rule decides).
+    comment_mode=True when the Target cell holds the owner's comment
+    TEXT instead of a URL (Forum / Community comment rows): the comment
+    is found by its words across every page of the thread; finding it
+    settles Live, and a link inside it settles the Index status."""
     if url.lower().split("?")[0].split("#")[0].endswith(".pdf"):
         verdict = pdf_verdict(url, target)
         if verdict is not None:
             return verdict
+    if comment_mode:
+        key = comment_key(target)
+        if key:
+            res = comment_search(url, key, hosts or set())
+            if res is not None:
+                found, link, _nf, pages = res
+                if found and link:
+                    return {"result": "live", "note": "Comment link found.", "comment": True}
+                if found:
+                    return {"result": "live", "comment_found": True,
+                            "note": "Your comment was found on the page, but it does not contain your link."}
+                status, final, html = fetch_with_browser(url)
+                if status is not None and 200 <= status < 300 and html:
+                    f2, l2, _n2 = find_comment_by_text(html, final or url, key, hosts or set())
+                    if f2 and l2:
+                        return {"result": "live", "note": "Comment link found (checked in a real browser).",
+                                "comment": True}
+                    if f2:
+                        return {"result": "live", "comment_found": True,
+                                "note": "Your comment was found on the page, but it does not contain "
+                                        "your link (checked in a real browser)."}
+                return {"result": "manual",
+                        "note": "Your comment was not found on the page (checked %d page(s)). "
+                                "Manual check: it will be retried automatically." % pages}
     r, err = fetch(url)
     if r is None:
         return {"result": "retry", "note": "Could not reach the page (%s). Will try again tomorrow." % type(err).__name__}
@@ -740,6 +892,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
             raise SystemExit("Column '%s' not found in row %d." % (label, hdr_i + 1))
         cols[key] = i
     cols["type"] = find_col(header, "Type")  # optional; Forum rows check differently
+    cols["project"] = find_col(header, "Project")  # optional; names the brand for comment rows
     cols["idx_checked"] = find_col(header, "Last index check")  # optional; comment rows set it
     cols["idx_note"] = find_col(header, "Auto index note")  # optional; comment rows set it
 
@@ -806,8 +959,17 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                 continue
 
         row_type = row[cols["type"]].strip().lower() if cols.get("type") is not None else ""
-        result = checker(url, row[cols["target"]], forum=(row_type == "forum"),
-                         community=(row_type == "community"))
+        target_cell = row[cols["target"]]
+        # Comment rows (Forum, or a Community comment) carry the owner's
+        # comment TEXT in the Target cell instead of a URL.
+        comment_mode = (row_type in ("forum", "community")
+                        and bool(target_cell.strip())
+                        and not target_cell.strip().lower().startswith(("http://", "https://")))
+        hosts = brand_hosts(row[cols["project"]] if cols.get("project") is not None else "",
+                            target_cell) if comment_mode else None
+        result = checker(url, target_cell, forum=(row_type == "forum"),
+                         community=(row_type == "community"),
+                         comment_mode=comment_mode, hosts=hosts)
         time.sleep(pause)
         kind, note = result["result"], result["note"]
         row_no = r_i + 1
@@ -832,6 +994,18 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                 if cols.get("idx_note") is not None:
                     raw_cells.append((row_no, cols["idx_note"], "%s Indexed — your comment link "
                                       "was found on the page." % today.isoformat()))
+                if cols.get("idx_checked") is not None:
+                    raw_cells.append((row_no, cols["idx_checked"], today.isoformat()))
+            if result.get("comment_found"):
+                # The owner's comment itself is on the page (so the row
+                # is Live), but it carries no link - the Index status is
+                # Non-indexed (owner's rule, 2026-11-01).
+                if index_now != "Non-indexed":
+                    status_cells.append((row_no, cols["index"], "Non-indexed"))
+                if cols.get("idx_note") is not None:
+                    raw_cells.append((row_no, cols["idx_note"], "%s Non-indexed — your comment "
+                                      "was found on the page, but it does not contain your link."
+                                      % today.isoformat()))
                 if cols.get("idx_checked") is not None:
                     raw_cells.append((row_no, cols["idx_checked"], today.isoformat()))
         elif kind == "gone":

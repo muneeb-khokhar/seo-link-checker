@@ -357,6 +357,24 @@ def robots_blocks(url):
     return robots_state(url)[0]
 
 
+def pdf_index_blocked(url):
+    """Whether the hosting site forbids indexing this PDF file: an
+    X-Robots-Tag: noindex header on the file itself, or a robots.txt
+    rule disallowing its path. True = forbidden (no round is run);
+    False = nothing forbids it, so the search round measures the
+    site's behaviour; None = could not be told either way."""
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=20)
+        if r is not None and "noindex" in (r.headers.get("X-Robots-Tag") or "").lower():
+            return True
+    except Exception:
+        pass
+    blocked = robots_blocks(url)
+    if blocked is not None:
+        return blocked
+    return None
+
+
 def _xml_unescape(text):
     return (text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
             .replace("&quot;", '"').replace("&apos;", "'"))
@@ -624,6 +642,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
     }
     t_col = find_col(rows[hdr_i], "Type")
     cn_col = find_col(rows[hdr_i], "Auto check note")
+    tgt_col = find_col(rows[hdr_i], "Target page")
     cols, width = ensure_columns(ws, rows, hdr_i, [("last", "Last index check"), ("note", "Auto index note")], dry_run)
     cols.update(base)
 
@@ -654,10 +673,15 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         if row_type == "forum":
             stats["skipped_type"] += 1
             continue  # a forum row's index status follows its comment link, not search
-        if (row_type == "community" and cn_col is not None
-                and "comment link found" in row[cn_col].lower()):
-            stats["skipped_type"] += 1
-            continue  # a community comment row - same comment-evidence rule
+        if row_type == "community":
+            tgt = row[tgt_col].strip() if tgt_col is not None else ""
+            # A community comment row carries the comment TEXT in the
+            # Target cell (not a URL) - its index status follows the
+            # comment evidence, never search.
+            if (tgt and not tgt.lower().startswith(("http://", "https://"))) or \
+               (cn_col is not None and "comment link found" in row[cn_col].lower()):
+                stats["skipped_type"] += 1
+                continue
 
         last = parse_date(row[cols["last"]])
         daily = any(m in note_now.lower() for m in RECHECK_MARKERS)
@@ -678,6 +702,17 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             if created and (today - created).days < 7:
                 stats["not_due"] += 1
                 continue
+
+        if url.lower().split("?")[0].split("#")[0].endswith(".pdf") and pdf_index_blocked(url):
+            # The site itself forbids indexing this file: no round and
+            # no status - just the record, re-evaluated on the weekly
+            # pass in case the site's rules change.
+            stats["skipped_type"] += 1
+            if "does not allow indexing" not in note_now:
+                raw.append((row_no, cols["note"], "%s Index check skipped: the site does not "
+                            "allow indexing of this file." % stamp))
+                raw.append((row_no, cols["last"], stamp))
+            continue
 
         bing, ddg = checker(url)
         time.sleep(pause)
