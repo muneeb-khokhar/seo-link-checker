@@ -647,7 +647,8 @@ def pdf_verdict(url, target):
     }
 
 
-def check_link(url, target, forum=False, community=False, comment_mode=False, hosts=None):
+def check_link(url, target, forum=False, community=False, comment_mode=False, hosts=None,
+               today=None, prev_miss_date=None):
     """Return {"result": live|gone|manual|retry, "note": text}.
     forum=True for Type = Forum rows, whose link must be found inside a
     comment / reply area - see forum_scan. community=True for Type =
@@ -682,9 +683,20 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                         return {"result": "live", "comment_found": True,
                                 "note": "Your comment was found on the page, but it does not contain "
                                         "your link (checked in a real browser)."}
+                if (prev_miss_date is not None and today is not None
+                        and prev_miss_date < today):
+                    # Second miss, on a later day than the first: the
+                    # comment is not appearing - the row is a 404
+                    # (owner's rule, 2026-11-01: one retry the next day,
+                    # then 404; do not drag it out).
+                    return {"result": "gone",
+                            "note": "Your comment was not found on the page in two checks on "
+                                    "different days (first on %s), so this row is marked 404: "
+                                    "the comment is not on the page." % prev_miss_date.isoformat()}
                 return {"result": "manual",
                         "note": "Your comment was not found on the page (checked %d page(s)). "
-                                "Manual check: it will be retried automatically." % pages}
+                                "Manual check: it will be checked once more tomorrow; if it is "
+                                "still missing, the row will be marked 404." % pages}
     r, err = fetch(url)
     if r is None:
         return {"result": "retry", "note": "Could not reach the page (%s). Will try again tomorrow." % type(err).__name__}
@@ -967,9 +979,16 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                         and not target_cell.strip().lower().startswith(("http://", "https://")))
         hosts = brand_hosts(row[cols["project"]] if cols.get("project") is not None else "",
                             target_cell) if comment_mode else None
+        prev_miss_date = None
+        if comment_mode:
+            prev_note = row[cols["note"]] if cols.get("note") is not None else ""
+            m = re.match(r"\s*(\d{4}-\d{2}-\d{2})", prev_note or "")
+            if m and "comment was not found" in (prev_note or "").lower():
+                prev_miss_date = parse_date(m.group(1))
         result = checker(url, target_cell, forum=(row_type == "forum"),
                          community=(row_type == "community"),
-                         comment_mode=comment_mode, hosts=hosts)
+                         comment_mode=comment_mode, hosts=hosts,
+                         today=today, prev_miss_date=prev_miss_date)
         time.sleep(pause)
         kind, note = result["result"], result["note"]
         row_no = r_i + 1
