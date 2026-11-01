@@ -1,1 +1,333 @@
-IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwoiIiIKU0VPIExpbmsgQ2hlY2tlciwgcGhhc2UgMjogaW5kZXhpbmcuCgpSdW5zIHJpZ2h0IGFmdGVyIHRoZSBsaXZlLzQwNCBjaGVjayAoY2hlY2tfbGlua3MucHkgY2FsbHMgaXQpLCBzbyBvbmUgZGFpbHkgcnVuIGRvZXMgYm90aC4KCldoaWNoIHJvd3MgYXJlIGxvb2tlZCBhdAotIEJhY2tsaW5rcyB0YWI6ICBMaW5rIHN0YXR1cyA9IExpdmUsIEluZGV4IHN0YXR1cyBub3QgSW5kZXhlZAotIEJsb2dzLCBQcm9kdWN0IFBhZ2VzLCBTb2x1dGlvbiBQYWdlcywgQ2FzZSBTdHVkaWVzOiBTdGF0dXMgPSBQdWJsaXNoZWQsIEluZGV4IHN0YXR1cyBub3QgSW5kZXhlZAotIEluZGV4ZWQgcm93cyBhcmUgbmV2ZXIgY2hlY2tlZCBhZ2Fpbi4gNDA0IC8gbm90LWxpdmUgcm93cyBhcmUgc2tpcHBlZCAocGhhc2UgMSBhbHJlYWR5IHNldCB0aGVtKS4KCkhvdyB0aGUgSW5kZXggc3RhdHVzIGlzIGRlY2lkZWQgKGZ1bGx5IGF1dG9tYXRpYywgZnJvbSB3ZWIgc2VhcmNoIGV2aWRlbmNlKQotIFRoZSBleGFjdCBwYWdlIFVSTCBpcyBzZWFyY2hlZCBvbiB0d28gaW5kZXBlbmRlbnQgc291cmNlczogQmluZyBhbmQgdGhlCiAgRHVja0R1Y2tHbyBIVE1MIHJlc3VsdHMgcGFnZS4gRWFjaCBzb3VyY2UgYW5zd2VycyBGT1VORCAodGhlIGV4YWN0IFVSTCBpcwogIGluIGl0cyByZXN1bHRzKSwgTk9UX0ZPVU5EICh0aGUgc2VhcmNoIHdvcmtlZCBhbmQgdGhlIFVSTCBpcyBub3QgdGhlcmUpIG9yCiAgRVJST1IgKHRoZSBzZWFyY2ggY291bGQgbm90IGJlIHJ1biAtIGJsb2NrZWQsIHRpbWVvdXQsIHVucGFyc2FibGUpLgotIEJvdGggc291cmNlcyBGT1VORCwgb3Igb25lIEZPVU5EIGFuZCB0aGUgb3RoZXIgRVJST1IKICAgICAgLT4gSW5kZXggc3RhdHVzID0gSW5kZXhlZC4KLSBPbmUgRk9VTkQgYW5kIHRoZSBvdGhlciBOT1RfRk9VTkQgKHRoZSBzb3VyY2VzIGRpc2FncmVlKQogICAgICAtPiBubyBzdGF0dXMgY2hhbmdlOyB0aGUgcm93IGlzIGNoZWNrZWQgYWdhaW4gb24gdGhlIG5leHQgcnVuLgotIEJvdGggTk9UX0ZPVU5ELCBmaXJzdCB0aW1lCiAgICAgIC0+IG5vIHN0YXR1cyBjaGFuZ2U7IHRoZSByb3cgaXMgY2hlY2tlZCBhZ2FpbiBvbiB0aGUgbmV4dCBydW4uCi0gQm90aCBOT1RfRk9VTkQsIHNlY29uZCB0aW1lIGluIGEgcm93CiAgICAgIC0+IEluZGV4IHN0YXR1cyA9IE5vbi1pbmRleGVkLgotIEJvdGggRVJST1IKICAgICAgLT4gbm90aGluZyBjaGFuZ2VzIGFuZCBubyBkYXRlIGlzIHN0YW1wZWQ7IHRoZSBuZXh0IHJ1biB0cmllcyBhZ2Fpbi4KQSBzdGF0dXMgaXMgb25seSBldmVyIHdyaXR0ZW4gd2hlbiB0aGUgZXZpZGVuY2Ugc3VwcG9ydHMgaXQgLSB0aGUgc2NyaXB0Cm5ldmVyIGd1ZXNzZXMuCgpUd28gY29sdW1ucyBhcmUgdXNlZCBvbiBlYWNoIHRhYiAoY3JlYXRlZCBhdXRvbWF0aWNhbGx5IGlmIG1pc3NpbmcpOgoiTGFzdCBpbmRleCBjaGVjayIgYW5kICJBdXRvIGluZGV4IG5vdGUiLiBUaGUgb3duZXIncyBvd24gTm90ZXMgY29sdW1uIGlzCm5ldmVyIHRvdWNoZWQuCgpBdCB0aGUgZW5kLCB0aGUgcnVuJ3Mgb3V0Y29tZSBpcyBzYXZlZCB0byByZXBvcnRfZGF0YS5qc29uIGFuZCB0aGUgUERGCnJlcG9ydCBzdGVwIHJ1bnMgKHNlZSBzZW5kX3JlcG9ydC5weSkuIEEgcmVwb3J0IGZhaWx1cmUgbmV2ZXIgZmFpbHMgdGhlIHJ1bi4KIiIiCmltcG9ydCByZQppbXBvcnQgdGltZQpmcm9tIGNvbGxlY3Rpb25zIGltcG9ydCBDb3VudGVyCmZyb20gdXJsbGliLnBhcnNlIGltcG9ydCBwYXJzZV9xcywgdW5xdW90ZSwgdXJscGFyc2UKCmltcG9ydCByZXF1ZXN0cwpmcm9tIGJzNCBpbXBvcnQgQmVhdXRpZnVsU291cAoKZnJvbSBjaGVja19saW5rcyBpbXBvcnQgKEhFQURFUlMsIGNsZWFuX2hlYWRlciwgZmluZF9jb2wsIG5vcm1fc3RhdHVzLAogICAgICAgICAgICAgICAgICAgICAgICAgcGFyc2VfZGF0ZSwgc2F2ZV9yZXBvcnRfcGhhc2UsIHdyaXRlX2NlbGxzKQoKVEFCUyA9IFsKICAgIHsidGFiIjogIkJhY2tsaW5rcyIsICJ1cmwiOiAiQmFja2xpbmsgVVJMIiwgInN0YXR1cyI6ICJMaW5rIHN0YXR1cyIsICJvayI6ICJMaXZlIn0sCiAgICB7InRhYiI6ICJCbG9ncyIsICJ1cmwiOiAiQmxvZyBVUkwiLCAic3RhdHVzIjogIlN0YXR1cyIsICJvayI6ICJQdWJsaXNoZWQifSwKICAgIHsidGFiIjogIlByb2R1Y3QgUGFnZXMiLCAidXJsIjogIlBhZ2UgVVJMIiwgInN0YXR1cyI6ICJTdGF0dXMiLCAib2siOiAiUHVibGlzaGVkIn0sCiAgICB7InRhYiI6ICJTb2x1dGlvbiBQYWdlcyIsICJ1cmwiOiAiUGFnZSBVUkwiLCAic3RhdHVzIjogIlN0YXR1cyIsICJvayI6ICJQdWJsaXNoZWQifSwKICAgIHsidGFiIjogIkNhc2UgU3R1ZGllcyIsICJ1cmwiOiAiUGFnZSBVUkwiLCAic3RhdHVzIjogIlN0YXR1cyIsICJvayI6ICJQdWJsaXNoZWQifSwKXQoKRk9VTkQgPSAiRk9VTkQiCk5PVF9GT1VORCA9ICJOT1RfRk9VTkQiCkVSUk9SID0gIkVSUk9SIgpUSU1FT1VUID0gMjAKUkVDSEVDS19NQVJLRVJTID0gKCJ3aWxsIHJlLWNoZWNrIiwgIndpbGwgcmV0cnkiKQpfTUlTUyA9IHJlLmNvbXBpbGUociJcKG1pc3MgKFxkKylcKSIpCgoKIyAtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLQojIFNlYXJjaCBldmlkZW5jZQojIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tCmRlZiBub3JtYWxpemVfdXJsKHVybCk6CiAgICAiIiJDYW5vbmljYWwgZm9ybSBmb3IgY29tcGFyaW5nIGEgc2hlZXQgVVJMIHdpdGggYSBzZWFyY2ggcmVzdWx0IFVSTDoKICAgIHNjaGVtZSBpZ25vcmVkLCBob3N0IGxvd2VyY2FzZWQgd2l0aG91dCAnd3d3LicsIHBlcmNlbnQtZW5jb2RpbmcgZGVjb2RlZCwKICAgIHRyYWlsaW5nIHNsYXNoIGFuZCBmcmFnbWVudCBkcm9wcGVkLiIiIgogICAgcCA9IHVybHBhcnNlKHVucXVvdGUoKHVybCBvciAiIikuc3RyaXAoKSkpCiAgICBob3N0ID0gcC5uZXRsb2MubG93ZXIoKS5zcGxpdCgiQCIpWy0xXS5zcGxpdCgiOiIpWzBdCiAgICBpZiBob3N0LnN0YXJ0c3dpdGgoInd3dy4iKToKICAgICAgICBob3N0ID0gaG9zdFs0Ol0KICAgIHBhdGggPSB1bnF1b3RlKHAucGF0aCBvciAiLyIpCiAgICBpZiBsZW4ocGF0aCkgPiAxIGFuZCBwYXRoLmVuZHN3aXRoKCIvIik6CiAgICAgICAgcGF0aCA9IHBhdGhbOi0xXQogICAgb3V0ID0gaG9zdCArIHBhdGgKICAgIGlmIHAucXVlcnk6CiAgICAgICAgb3V0ICs9ICI/IiArIHAucXVlcnkKICAgIHJldHVybiBvdXQKCgpkZWYgX2JpbmdfdGFyZ2V0KGhyZWYpOgogICAgIiIiVGhlIHJlYWwgcmVzdWx0IFVSTCBiZWhpbmQgYSBCaW5nIHJlc3VsdCBsaW5rIChCaW5nIHNvbWV0aW1lcyB3cmFwcwogICAgcmVzdWx0cyBpbiBhIC9jay9hIHJlZGlyZWN0IHdob3NlIHU9IHBhcmFtZXRlciBpcyBiYXNlNjQpLiIiIgogICAgaHJlZiA9IChocmVmIG9yICIiKS5zdHJpcCgpCiAgICBpZiBub3QgaHJlZjoKICAgICAgICByZXR1cm4gIiIKICAgIHAgPSB1cmxwYXJzZShocmVmKQogICAgaG9zdCA9IHAubmV0bG9jLmxvd2VyKCkKICAgIGlmICJiaW5nLmNvbSIgaW4gaG9zdCBhbmQgIi9jay9hIiBpbiBwLnBhdGg6CiAgICAgICAgdSA9IHBhcnNlX3FzKHAucXVlcnkpLmdldCgidSIsIFsiIl0pWzBdCiAgICAgICAgaWYgdS5zdGFydHN3aXRoKCJhMSIpOgogICAgICAgICAgICB0cnk6CiAgICAgICAgICAgICAgICBpbXBvcnQgYmFzZTY0CgogICAgICAgICAgICAgICAgcmV0dXJuIGJhc2U2NC51cmxzYWZlX2I2NGRlY29kZSh1WzI6XSArICI9IiAqICgtbGVuKHVbMjpdKSAlIDQpKS5kZWNvZGUoInV0Zi04IiwgInJlcGxhY2UiKQogICAgICAgICAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgICAgICAgICAgcmV0dXJuICIiCiAgICAgICAgcmV0dXJuICIiCiAgICByZXR1cm4gaHJlZgoKCmRlZiBiaW5nX3NlYXJjaCh1cmwpOgogICAgIiIiU2VhcmNoIEJpbmcgZm9yIHRoZSBleGFjdCBwYWdlIFVSTC4gUmV0dXJucyBGT1VORCAvIE5PVF9GT1VORCAvIEVSUk9SLiIiIgogICAgdHJ5OgogICAgICAgIHIgPSByZXF1ZXN0cy5nZXQoImh0dHBzOi8vd3d3LmJpbmcuY29tL3NlYXJjaCIsCiAgICAgICAgICAgICAgICAgICAgICAgICBwYXJhbXM9eyJxIjogdXJsfSwgaGVhZGVycz1IRUFERVJTLCB0aW1lb3V0PVRJTUVPVVQpCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIHJldHVybiBFUlJPUgogICAgaWYgciBpcyBOb25lIG9yIHIuc3RhdHVzX2NvZGUgIT0gMjAwOgogICAgICAgIHJldHVybiBFUlJPUgogICAgaHRtbCA9IHIudGV4dCBvciAiIgogICAgc291cCA9IEJlYXV0aWZ1bFNvdXAoaHRtbCwgImh0bWwucGFyc2VyIikKICAgIGxpbmtzID0gW2EuZ2V0KCJocmVmIiwgIiIpIGZvciBhIGluIHNvdXAuc2VsZWN0KCJsaS5iX2FsZ28gaDIgYSIpXQogICAgaWYgbm90IGxpbmtzOgogICAgICAgICMgQSByZWFsIHJlc3VsdHMgcGFnZSB3aXRoIHplcm8gbWF0Y2hlcyBzdGlsbCBjYXJyaWVzIHRoZSByZXN1bHRzCiAgICAgICAgIyBtYXJrdXA7IGEgYmxvY2sgb3IgY29uc2VudCBwYWdlIGRvZXMgbm90LgogICAgICAgIHJldHVybiBOT1RfRk9VTkQgaWYgKCJiX3Jlc3VsdHMiIGluIGh0bWwgb3IgImJfYWxnbyIgaW4gaHRtbCkgZWxzZSBFUlJPUgogICAgd2FudCA9IG5vcm1hbGl6ZV91cmwodXJsKQogICAgZm9yIGhyZWYgaW4gbGlua3M6CiAgICAgICAgaWYgbm9ybWFsaXplX3VybChfYmluZ190YXJnZXQoaHJlZikpID09IHdhbnQ6CiAgICAgICAgICAgIHJldHVybiBGT1VORAogICAgcmV0dXJuIE5PVF9GT1VORAoKCmRlZiBfZGRnX3RhcmdldChocmVmKToKICAgICIiIlRoZSByZWFsIHJlc3VsdCBVUkwgYmVoaW5kIGEgRHVja0R1Y2tHbyByZXN1bHQgbGluayAodGhlIHVkZGc9CiAgICBwYXJhbWV0ZXIgb2YgaXRzIC9sLyByZWRpcmVjdCksIG9yIHRoZSBocmVmIGl0c2VsZiB3aGVuIGRpcmVjdC4iIiIKICAgIGhyZWYgPSAoaHJlZiBvciAiIikuc3RyaXAoKQogICAgaWYgbm90IGhyZWY6CiAgICAgICAgcmV0dXJuICIiCiAgICBpZiBocmVmLnN0YXJ0c3dpdGgoIi8vIik6CiAgICAgICAgaHJlZiA9ICJodHRwczoiICsgaHJlZgogICAgcXMgPSBwYXJzZV9xcyh1cmxwYXJzZShocmVmKS5xdWVyeSkKICAgIGlmICJ1ZGRnIiBpbiBxczoKICAgICAgICByZXR1cm4gcXNbInVkZGciXVswXQogICAgcmV0dXJuIGhyZWYKCgpkZWYgZGRnX3NlYXJjaCh1cmwpOgogICAgIiIiU2VhcmNoIHRoZSBEdWNrRHVja0dvIEhUTUwgcGFnZSBmb3IgdGhlIGV4YWN0IHBhZ2UgVVJMLgogICAgUmV0dXJucyBGT1VORCAvIE5PVF9GT1VORCAvIEVSUk9SLiIiIgogICAgdHJ5OgogICAgICAgIHIgPSByZXF1ZXN0cy5nZXQoImh0dHBzOi8vaHRtbC5kdWNrZHVja2dvLmNvbS9odG1sLyIsCiAgICAgICAgICAgICAgICAgICAgICAgICBwYXJhbXM9eyJxIjogdXJsfSwgaGVhZGVycz1IRUFERVJTLCB0aW1lb3V0PVRJTUVPVVQpCiAgICBleGNlcHQgRXhjZXB0aW9uOgogICAgICAgIHJldHVybiBFUlJPUgogICAgaWYgciBpcyBOb25lIG9yIHIuc3RhdHVzX2NvZGUgIT0gMjAwOgogICAgICAgIHJldHVybiBFUlJPUgogICAgaHRtbCA9IHIudGV4dCBvciAiIgogICAgc291cCA9IEJlYXV0aWZ1bFNvdXAoaHRtbCwgImh0bWwucGFyc2VyIikKICAgIGxpbmtzID0gW2EuZ2V0KCJocmVmIiwgIiIpIGZvciBhIGluIHNvdXAuc2VsZWN0KCJhLnJlc3VsdF9fYSIpXQogICAgaWYgbm90IGxpbmtzOgogICAgICAgIGxvdyA9IGh0bWwubG93ZXIoKQogICAgICAgIGlmICJubyByZXN1bHRzIiBpbiBsb3cgb3IgInJlc3VsdF9fYSIgaW4gaHRtbCBvciAnY2xhc3M9InJlc3VsdHMiJyBpbiBodG1sOgogICAgICAgICAgICByZXR1cm4gTk9UX0ZPVU5ECiAgICAgICAgcmV0dXJuIEVSUk9SCiAgICB3YW50ID0gbm9ybWFsaXplX3VybCh1cmwpCiAgICBmb3IgaHJlZiBpbiBsaW5rczoKICAgICAgICBpZiBub3JtYWxpemVfdXJsKF9kZGdfdGFyZ2V0KGhyZWYpKSA9PSB3YW50OgogICAgICAgICAgICByZXR1cm4gRk9VTkQKICAgIHJldHVybiBOT1RfRk9VTkQKCgpkZWYgc2VhcmNoX2V2aWRlbmNlKHVybCk6CiAgICAiIiIoYmluZywgZGRnKSAtIGVhY2ggRk9VTkQgLyBOT1RfRk9VTkQgLyBFUlJPUi4gTmV2ZXIgcmFpc2VzLiIiIgogICAgcmV0dXJuIGJpbmdfc2VhcmNoKHVybCksIGRkZ19zZWFyY2godXJsKQoKCiMgLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0KIyBTaGVldCB3b3JrCiMgLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0KZGVmIGVuc3VyZV9jb2x1bW5zKHdzLCByb3dzLCBoZHJfaSwgbGFiZWxzLCBkcnlfcnVuKToKICAgIGhlYWRlciA9IHJvd3NbaGRyX2ldCiAgICB3aWR0aCA9IGxlbihoZWFkZXIpCiAgICB3aGlsZSB3aWR0aCBhbmQgbm90IGNsZWFuX2hlYWRlcihoZWFkZXJbd2lkdGggLSAxXSk6CiAgICAgICAgd2lkdGggLT0gMQogICAgY29scywgbmV3ID0ge30sIFtdCiAgICBmb3Iga2V5LCBsYWJlbCBpbiBsYWJlbHM6CiAgICAgICAgaSA9IGZpbmRfY29sKGhlYWRlciwgbGFiZWwpCiAgICAgICAgaWYgaSBpcyBOb25lOgogICAgICAgICAgICBpID0gd2lkdGgKICAgICAgICAgICAgd2lkdGggKz0gMQogICAgICAgICAgICBuZXcuYXBwZW5kKChpLCBsYWJlbCkpCiAgICAgICAgY29sc1trZXldID0gaQogICAgaWYgbmV3IGFuZCBub3QgZHJ5X3J1bjoKICAgICAgICBpZiBnZXRhdHRyKHdzLCAiY29sX2NvdW50IiwgMCkgPCB3aWR0aDoKICAgICAgICAgICAgd3MuYWRkX2NvbHMod2lkdGggLSB3cy5jb2xfY291bnQpCiAgICAgICAgd3JpdGVfY2VsbHMod3MsIFsoaGRyX2kgKyAxLCBpLCBsYWJlbCkgZm9yIGksIGxhYmVsIGluIG5ld10sICJSQVciKQogICAgICAgIHRyeToKICAgICAgICAgICAgZnJvbSBjaGVja19saW5rcyBpbXBvcnQgY29sX2xldHRlcgoKICAgICAgICAgICAgZm9yIGksIF8gaW4gbmV3OgogICAgICAgICAgICAgICAgd3MuZm9ybWF0KCIlcyVkIiAlIChjb2xfbGV0dGVyKGkpLCBoZHJfaSArIDEpLCB7CiAgICAgICAgICAgICAgICAgICAgImJhY2tncm91bmRDb2xvciI6IHsicmVkIjogMC4wOCwgImdyZWVuIjogMC4xMywgImJsdWUiOiAwLjI0fSwKICAgICAgICAgICAgICAgICAgICAidGV4dEZvcm1hdCI6IHsiYm9sZCI6IFRydWUsICJmb3JlZ3JvdW5kQ29sb3IiOiB7InJlZCI6IDEsICJncmVlbiI6IDEsICJibHVlIjogMX19LAogICAgICAgICAgICAgICAgICAgICJob3Jpem9udGFsQWxpZ25tZW50IjogIkNFTlRFUiIsCiAgICAgICAgICAgICAgICB9KQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZTogICMgY29zbWV0aWMgb25seQogICAgICAgICAgICBwcmludCgiTm90ZTogY291bGQgbm90IHN0eWxlIHRoZSBuZXcgaGVhZGVyIGNlbGxzICglcykuIiAlIGUpCiAgICByZXR1cm4gY29scywgd2lkdGgKCgpkZWYgcnVuX3RhYih3cywgY2ZnLCB0b2RheSwgZm9yY2U9RmFsc2UsIGRyeV9ydW49RmFsc2UsIHJlY2hlY2tfZGF5cz03LCBwYXVzZT0wLjIsIGNoZWNrZXI9c2VhcmNoX2V2aWRlbmNlKToKICAgIHJvd3MgPSB3cy5nZXRfYWxsX3ZhbHVlcygpCiAgICBoZHJfaSA9IE5vbmUKICAgIGZvciBpLCByb3cgaW4gZW51bWVyYXRlKHJvd3NbOjE1XSk6CiAgICAgICAgaWYgKGZpbmRfY29sKHJvdywgY2ZnWyJ1cmwiXSkgaXMgbm90IE5vbmUgYW5kIGZpbmRfY29sKHJvdywgY2ZnWyJzdGF0dXMiXSkgaXMgbm90IE5vbmUKICAgICAgICAgICAgICAgIGFuZCBmaW5kX2NvbChyb3csICJJbmRleCBzdGF0dXMiKSBpcyBub3QgTm9uZSk6CiAgICAgICAgICAgIGhkcl9pID0gaQogICAgICAgICAgICBicmVhawogICAgaWYgaGRyX2kgaXMgTm9uZToKICAgICAgICBwcmludCgiWyVzXSBoZWFkZXIgcm93IG5vdCBmb3VuZCwgc2tpcHBlZC4iICUgY2ZnWyJ0YWIiXSkKICAgICAgICByZXR1cm4gTm9uZQoKICAgIGJhc2UgPSB7CiAgICAgICAgInVybCI6IGZpbmRfY29sKHJvd3NbaGRyX2ldLCBjZmdbInVybCJdKSwKICAgICAgICAic3RhdHVzIjogZmluZF9jb2wocm93c1toZHJfaV0sIGNmZ1sic3RhdHVzIl0pLAogICAgICAgICJpbmRleCI6IGZpbmRfY29sKHJvd3NbaGRyX2ldLCAiSW5kZXggc3RhdHVzIiksCiAgICB9CiAgICBjb2xzLCB3aWR0aCA9IGVuc3VyZV9jb2x1bW5zKHdzLCByb3dzLCBoZHJfaSwgWygibGFzdCIsICJMYXN0IGluZGV4IGNoZWNrIiksICgibm90ZSIsICJBdXRvIGluZGV4IG5vdGUiKV0sIGRyeV9ydW4pCiAgICBjb2xzLnVwZGF0ZShiYXNlKQoKICAgIHVlLCByYXcgPSBbXSwgW10gICMgKHJvd19udW1iZXIsIGNvbF9pbmRleCwgdmFsdWUpCiAgICBzdGF0cyA9IENvdW50ZXIoKQogICAgcmVwb3J0ID0geyJ0YWIiOiBjZmdbInRhYiJdLCAiY2hlY2tlZCI6IDAsICJpbmRleGVkIjogMCwgIm5vbl9pbmRleGVkIjogMCwKICAgICAgICAgICAgICAid2FpdGluZyI6IDAsICJjb25mbGljdCI6IDAsICJlcnJvcl9yZXRyeSI6IDAsCiAgICAgICAgICAgICAgImluZGV4ZWRfcm93cyI6IFtdLCAibm9uX2luZGV4ZWRfcm93cyI6IFtdLCAid2FpdGluZ19yb3dzIjogW119CiAgICBzdGFtcCA9IHRvZGF5Lmlzb2Zvcm1hdCgpCgogICAgZm9yIHJfaSBpbiByYW5nZShoZHJfaSArIDEsIGxlbihyb3dzKSk6CiAgICAgICAgcm93ID0gcm93c1tyX2ldICsgWyIiXSAqIG1heCgwLCB3aWR0aCAtIGxlbihyb3dzW3JfaV0pKQogICAgICAgIHVybCA9IHJvd1tjb2xzWyJ1cmwiXV0uc3RyaXAoKQogICAgICAgIGlmIG5vdCB1cmwubG93ZXIoKS5zdGFydHN3aXRoKCgiaHR0cDovLyIsICJodHRwczovLyIpKToKICAgICAgICAgICAgY29udGludWUKICAgICAgICByb3dfbm8gPSByX2kgKyAxCiAgICAgICAgc3RhdHVzX25vdyA9IG5vcm1fc3RhdHVzKHJvd1tjb2xzWyJzdGF0dXMiXV0pCiAgICAgICAgaW5kZXhfbm93ID0gcm93W2NvbHNbImluZGV4Il1dLnN0cmlwKCkKICAgICAgICBub3RlX25vdyA9IHJvd1tjb2xzWyJub3RlIl1dLnN0cmlwKCkKICAgICAgICBlbGlnaWJsZSA9IHN0YXR1c19ub3cubG93ZXIoKSA9PSBjZmdbIm9rIl0ubG93ZXIoKQogICAgICAgIGlmIG5vdCBlbGlnaWJsZSBvciBpbmRleF9ub3cubG93ZXIoKSA9PSAiaW5kZXhlZCI6CiAgICAgICAgICAgIGNvbnRpbnVlICAjIEluZGV4ZWQgcm93cyBhcmUgbmV2ZXIgY2hlY2tlZCBhZ2Fpbjsgb3RoZXJzIGFyZSBwaGFzZSAxJ3Mgam9iCgogICAgICAgIGxhc3QgPSBwYXJzZV9kYXRlKHJvd1tjb2xzWyJsYXN0Il1dKQogICAgICAgIGRhaWx5ID0gYW55KG0gaW4gbm90ZV9ub3cubG93ZXIoKSBmb3IgbSBpbiBSRUNIRUNLX01BUktFUlMpCiAgICAgICAgaWYgbm90IGZvcmNlIGFuZCBub3QgZGFpbHkgYW5kIGxhc3QgYW5kICh0b2RheSAtIGxhc3QpLmRheXMgPCByZWNoZWNrX2RheXM6CiAgICAgICAgICAgIHN0YXRzWyJub3RfZHVlIl0gKz0gMQogICAgICAgICAgICBjb250aW51ZQoKICAgICAgICBiaW5nLCBkZGcgPSBjaGVja2VyKHVybCkKICAgICAgICB0aW1lLnNsZWVwKHBhdXNlKQogICAgICAgIHJlcG9ydFsiY2hlY2tlZCJdICs9IDEKICAgICAgICBmb3VuZCA9IFtzIGZvciBzIGluIChiaW5nLCBkZGcpIGlmIHMgPT0gRk9VTkRdCiAgICAgICAgbWlzc2luZyA9IFtzIGZvciBzIGluIChiaW5nLCBkZGcpIGlmIHMgPT0gTk9UX0ZPVU5EXQoKICAgICAgICBpZiBmb3VuZCBhbmQgbWlzc2luZzoKICAgICAgICAgICAgc3RhdHNbImNvbmZsaWN0Il0gKz0gMQogICAgICAgICAgICByZXBvcnRbImNvbmZsaWN0Il0gKz0gMQogICAgICAgICAgICByZXBvcnRbIndhaXRpbmciXSArPSAxCiAgICAgICAgICAgIHJlcG9ydFsid2FpdGluZ19yb3dzIl0uYXBwZW5kKHsidXJsIjogdXJsLCAicmVhc29uIjogIlNlYXJjaCBzb3VyY2VzIGRpc2FncmVlZC4ifSkKICAgICAgICAgICAgcmF3LmFwcGVuZCgocm93X25vLCBjb2xzWyJub3RlIl0sICIlcyBJbmRleCBjaGVjazogY29uZmxpY3Rpbmcgc2VhcmNoIHJlc3VsdHMg4oCUIHdpbGwgcmUtY2hlY2suIiAlIHN0YW1wKSkKICAgICAgICAgICAgcmF3LmFwcGVuZCgocm93X25vLCBjb2xzWyJsYXN0Il0sIHN0YW1wKSkKICAgICAgICAgICAgYWN0aW9uID0gIkNPTkZMSUNUIGJpbmc9JXMgZGRnPSVzLCBubyBzdGF0dXMgY2hhbmdlIiAlIChiaW5nLCBkZGcpCiAgICAgICAgZWxpZiBmb3VuZDoKICAgICAgICAgICAgbiA9IGxlbihmb3VuZCkKICAgICAgICAgICAgc3RhdHNbImluZGV4ZWQiXSArPSAxCiAgICAgICAgICAgIHJlcG9ydFsiaW5kZXhlZCJdICs9IDEKICAgICAgICAgICAgcmVwb3J0WyJpbmRleGVkX3Jvd3MiXS5hcHBlbmQoeyJ1cmwiOiB1cmx9KQogICAgICAgICAgICB1ZS5hcHBlbmQoKHJvd19ubywgY29sc1siaW5kZXgiXSwgIkluZGV4ZWQiKSkKICAgICAgICAgICAgcmF3LmFwcGVuZCgocm93X25vLCBjb2xzWyJub3RlIl0sICIlcyBJbmRleGVkIOKAlCBjb25maXJtZWQgaW4gd2ViIHNlYXJjaCAoJXMpLiIKICAgICAgICAgICAgICAgICAgICAgICAgJSAoc3RhbXAsICIyIHNvdXJjZXMiIGlmIG4gPT0gMiBlbHNlICIxIHNvdXJjZTsgb3RoZXIgc291cmNlIHVuYXZhaWxhYmxlIikpKQogICAgICAgICAgICByYXcuYXBwZW5kKChyb3dfbm8sIGNvbHNbImxhc3QiXSwgc3RhbXApKQogICAgICAgICAgICBhY3Rpb24gPSAiSU5ERVhFRCBiaW5nPSVzIGRkZz0lcyIgJSAoYmluZywgZGRnKQogICAgICAgIGVsaWYgbWlzc2luZzoKICAgICAgICAgICAgbSA9IF9NSVNTLnNlYXJjaChub3RlX25vdykKICAgICAgICAgICAgbWlzcyA9IChpbnQobS5ncm91cCgxKSkgaWYgbSBlbHNlIDApICsgMQogICAgICAgICAgICBpZiBtaXNzIDwgMjoKICAgICAgICAgICAgICAgIHN0YXRzWyJ3YWl0aW5nIl0gKz0gMQogICAgICAgICAgICAgICAgcmVwb3J0WyJ3YWl0aW5nIl0gKz0gMQogICAgICAgICAgICAgICAgcmVwb3J0WyJ3YWl0aW5nX3Jvd3MiXS5hcHBlbmQoeyJ1cmwiOiB1cmwsICJyZWFzb24iOiAiTm90IGZvdW5kIGluIHdlYiBzZWFyY2ggeWV0LiJ9KQogICAgICAgICAgICAgICAgcmF3LmFwcGVuZCgocm93X25vLCBjb2xzWyJub3RlIl0sICIlcyBOb3QgZm91bmQgaW4gd2ViIHNlYXJjaCB5ZXQgKG1pc3MgJWQpIOKAlCB3aWxsIHJlLWNoZWNrLiIgJSAoc3RhbXAsIG1pc3MpKSkKICAgICAgICAgICAgICAgIHJhdy5hcHBlbmQoKHJvd19ubywgY29sc1sibGFzdCJdLCBzdGFtcCkpCiAgICAgICAgICAgICAgICBhY3Rpb24gPSAiTk9UIEZPVU5EIChtaXNzICVkKSwgbm8gc3RhdHVzIGNoYW5nZSIgJSBtaXNzCiAgICAgICAgICAgIGVsc2U6CiAgICAgICAgICAgICAgICBzdGF0c1sibm9uX2luZGV4ZWQiXSArPSAxCiAgICAgICAgICAgICAgICByZXBvcnRbIm5vbl9pbmRleGVkIl0gKz0gMQogICAgICAgICAgICAgICAgaWYgaW5kZXhfbm93Lmxvd2VyKCkgIT0gIm5vbi1pbmRleGVkIjoKICAgICAgICAgICAgICAgICAgICB1ZS5hcHBlbmQoKHJvd19ubywgY29sc1siaW5kZXgiXSwgIk5vbi1pbmRleGVkIikpCiAgICAgICAgICAgICAgICAgICAgcmVwb3J0WyJub25faW5kZXhlZF9yb3dzIl0uYXBwZW5kKHsidXJsIjogdXJsfSkKICAgICAgICAgICAgICAgIHJhdy5hcHBlbmQoKHJvd19ubywgY29sc1sibm90ZSJdLCAiJXMgTm9uLWluZGV4ZWQg4oCUIG5vdCBmb3VuZCBpbiB3ZWIgc2VhcmNoIGFmdGVyIHJlcGVhdGVkIGNoZWNrcy4iICUgc3RhbXApKQogICAgICAgICAgICAgICAgcmF3LmFwcGVuZCgocm93X25vLCBjb2xzWyJsYXN0Il0sIHN0YW1wKSkKICAgICAgICAgICAgICAgIGFjdGlvbiA9ICJOT04tSU5ERVhFRCAobWlzcyAlZCkiICUgbWlzcwogICAgICAgIGVsc2U6ICAjIGJvdGggc291cmNlcyBFUlJPUiAtIG5vdGhpbmcgaXMgZGVjaWRlZCwgcmV0cnkgb24gYSBsYXRlciBydW4KICAgICAgICAgICAgc3RhdHNbImVycm9yX3JldHJ5Il0gKz0gMQogICAgICAgICAgICByZXBvcnRbImVycm9yX3JldHJ5Il0gKz0gMQogICAgICAgICAgICByYXcuYXBwZW5kKChyb3dfbm8sIGNvbHNbIm5vdGUiXSwgIiVzIEluZGV4IGNoZWNrIGNvdWxkIG5vdCBydW4g4oCUIHdpbGwgcmV0cnkuIiAlIHN0YW1wKSkKICAgICAgICAgICAgYWN0aW9uID0gIkVSUk9SIGJpbmc9JXMgZGRnPSVzLCB1bnRvdWNoZWQiICUgKGJpbmcsIGRkZykKICAgICAgICBwcmludCgicm93ICVkIHwgJXMgfCAlcyIgJSAocm93X25vLCB1cmxbOjcwXSwgYWN0aW9uKSkKCiAgICBpZiBkcnlfcnVuOgogICAgICAgIHByaW50KCJEUlkgUlVOOiBub3RoaW5nIHdhcyB3cml0dGVuLiBXb3VsZCBjaGFuZ2UgJWQgSW5kZXggc3RhdHVzIGNlbGxzLiIgJSBsZW4odWUpKQogICAgZWxzZToKICAgICAgICB3cml0ZV9jZWxscyh3cywgdWUsICJVU0VSX0VOVEVSRUQiKSAgIyB0aGUgSW5kZXggc3RhdHVzIGRyb3Bkb3duIHZhbHVlcwogICAgICAgIHdyaXRlX2NlbGxzKHdzLCByYXcsICJSQVciKQogICAgcHJpbnQoIlslc10gc3VtbWFyeTogJXMiICUgKGNmZ1sidGFiIl0sIGRpY3Qoc3RhdHMpKSkKICAgIHJldHVybiB7InN0YXRzIjogZGljdChzdGF0cyksICJ1ZSI6IHVlLCAicmF3IjogcmF3LCAiY29scyI6IGNvbHMsICJyZXBvcnQiOiByZXBvcnR9CgoKZGVmIHJ1bl9hbGwoc3ByZWFkc2hlZXQsIGluZm8sIHRvZGF5LCBmb3JjZT1GYWxzZSwgZHJ5X3J1bj1GYWxzZSk6CiAgICAjIGBpbmZvYCAodGhlIHNlcnZpY2UgYWNjb3VudCBKU09OKSBpcyBhY2NlcHRlZCBvbmx5IHNvIGNoZWNrX2xpbmtzLnB5IGNhbgogICAgIyBrZWVwIGNhbGxpbmcgdGhpcyB0aGUgc2FtZSB3YXk7IHBoYXNlIDIgZG9lcyBub3QgdXNlIFNlYXJjaCBDb25zb2xlLgogICAgcmVzdWx0cyA9IHt9CiAgICByZXBvcnRfdGFicyA9IHt9CiAgICBmb3IgY2ZnIGluIFRBQlM6CiAgICAgICAgdHJ5OgogICAgICAgICAgICB3cyA9IHNwcmVhZHNoZWV0LndvcmtzaGVldChjZmdbInRhYiJdKQogICAgICAgIGV4Y2VwdCBFeGNlcHRpb246CiAgICAgICAgICAgIHByaW50KCJbJXNdIHRhYiBub3QgZm91bmQsIHNraXBwZWQuIiAlIGNmZ1sidGFiIl0pCiAgICAgICAgICAgIGNvbnRpbnVlCiAgICAgICAgcHJpbnQoIlxuWyVzXSIgJSBjZmdbInRhYiJdKQogICAgICAgIHJlcyA9IHJ1bl90YWIod3MsIGNmZywgdG9kYXksIGZvcmNlPWZvcmNlLCBkcnlfcnVuPWRyeV9ydW4pCiAgICAgICAgcmVzdWx0c1tjZmdbInRhYiJdXSA9IHJlcwogICAgICAgIGlmIHJlcyBpcyBub3QgTm9uZToKICAgICAgICAgICAgcmVwb3J0X3RhYnNbY2ZnWyJ0YWIiXV0gPSByZXNbInJlcG9ydCJdCiAgICBzYXZlX3JlcG9ydF9waGFzZSgicGhhc2UyIiwgeyJ0YWJzIjogcmVwb3J0X3RhYnN9KQoKICAgICMgVGhlIFBERiByZXBvcnQgaXMgYSBzaWRlIHByb2R1Y3Q6IGl0IG11c3QgbmV2ZXIgZmFpbCB0aGUgcnVuLgogICAgdHJ5OgogICAgICAgIGltcG9ydCBzZW5kX3JlcG9ydAoKICAgICAgICBzZW5kX3JlcG9ydC5tYWluKGRyeV9ydW49ZHJ5X3J1bikKICAgIGV4Y2VwdCBFeGNlcHRpb24gYXMgZToKICAgICAgICBwcmludCgiUmVwb3J0IHN0ZXAgZmFpbGVkICh0aGUgY2hlY2sgaXRzZWxmIGlzIGNvbXBsZXRlKTogJXM6ICVzIiAlICh0eXBlKGUpLl9fbmFtZV9fLCBlKSkKICAgIHJldHVybiByZXN1bHRzCg==
+#!/usr/bin/env python3
+"""
+SEO Link Checker, phase 2: indexing.
+
+Runs right after the live/404 check (check_links.py calls it), so one daily run does both.
+
+Which rows are looked at
+- Backlinks tab only (decided 2026-11-01: the automated checks run on the
+  Backlinks tab alone; the other tabs carry no auto-check columns):
+  Link status = Live, Index status not Indexed
+- Indexed rows are never checked again. 404 / not-live rows are skipped (phase 1 already set them).
+
+How the Index status is decided (fully automatic, from web search evidence)
+- The exact page URL is searched on two independent sources: Bing and the
+  DuckDuckGo HTML results page. Each source answers FOUND (the exact URL is
+  in its results), NOT_FOUND (the search worked and the URL is not there) or
+  ERROR (the search could not be run - blocked, timeout, unparsable).
+- Both sources FOUND, or one FOUND and the other ERROR
+      -> Index status = Indexed.
+- One FOUND and the other NOT_FOUND (the sources disagree)
+      -> no status change; the row is checked again on the next run.
+- Both NOT_FOUND, first time
+      -> no status change; the row is checked again on the next run.
+- Both NOT_FOUND, second time in a row
+      -> Index status = Non-indexed.
+- Both ERROR
+      -> nothing changes and no date is stamped; the next run tries again.
+A status is only ever written when the evidence supports it - the script
+never guesses.
+
+Two columns are used on the Backlinks tab (created automatically if missing):
+"Last index check" and "Auto index note". The owner's own Notes column is
+never touched.
+
+At the end, the run's outcome is saved to report_data.json and the PDF
+report step runs (see send_report.py). A report failure never fails the run.
+"""
+import re
+import time
+from collections import Counter
+from urllib.parse import parse_qs, unquote, urlparse
+
+import requests
+from bs4 import BeautifulSoup
+
+from check_links import (HEADERS, clean_header, find_col, norm_status,
+                         parse_date, save_report_phase, write_cells)
+
+TABS = [
+    {"tab": "Backlinks", "url": "Backlink URL", "status": "Link status", "ok": "Live"},
+]
+
+FOUND = "FOUND"
+NOT_FOUND = "NOT_FOUND"
+ERROR = "ERROR"
+TIMEOUT = 20
+RECHECK_MARKERS = ("will re-check", "will retry")
+_MISS = re.compile(r"\(miss (\d+)\)")
+
+
+# --------------------------------------------------------------------------
+# Search evidence
+# --------------------------------------------------------------------------
+def normalize_url(url):
+    """Canonical form for comparing a sheet URL with a search result URL:
+    scheme ignored, host lowercased without 'www.', percent-encoding decoded,
+    trailing slash and fragment dropped."""
+    p = urlparse(unquote((url or "").strip()))
+    host = p.netloc.lower().split("@")[-1].split(":")[0]
+    if host.startswith("www."):
+        host = host[4:]
+    path = unquote(p.path or "/")
+    if len(path) > 1 and path.endswith("/"):
+        path = path[:-1]
+    out = host + path
+    if p.query:
+        out += "?" + p.query
+    return out
+
+
+def _bing_target(href):
+    """The real result URL behind a Bing result link (Bing sometimes wraps
+    results in a /ck/a redirect whose u= parameter is base64)."""
+    href = (href or "").strip()
+    if not href:
+        return ""
+    p = urlparse(href)
+    host = p.netloc.lower()
+    if "bing.com" in host and "/ck/a" in p.path:
+        u = parse_qs(p.query).get("u", [""])[0]
+        if u.startswith("a1"):
+            try:
+                import base64
+
+                return base64.urlsafe_b64decode(u[2:] + "=" * (-len(u[2:]) % 4)).decode("utf-8", "replace")
+            except Exception:
+                return ""
+        return ""
+    return href
+
+
+def bing_search(url):
+    """Search Bing for the exact page URL. Returns FOUND / NOT_FOUND / ERROR."""
+    try:
+        r = requests.get("https://www.bing.com/search",
+                         params={"q": url}, headers=HEADERS, timeout=TIMEOUT)
+    except Exception:
+        return ERROR
+    if r is None or r.status_code != 200:
+        return ERROR
+    html = r.text or ""
+    soup = BeautifulSoup(html, "html.parser")
+    links = [a.get("href", "") for a in soup.select("li.b_algo h2 a")]
+    if not links:
+        # A real results page with zero matches still carries the results
+        # markup; a block or consent page does not.
+        return NOT_FOUND if ("b_results" in html or "b_algo" in html) else ERROR
+    want = normalize_url(url)
+    for href in links:
+        if normalize_url(_bing_target(href)) == want:
+            return FOUND
+    return NOT_FOUND
+
+
+def _ddg_target(href):
+    """The real result URL behind a DuckDuckGo result link (the uddg=
+    parameter of its /l/ redirect), or the href itself when direct."""
+    href = (href or "").strip()
+    if not href:
+        return ""
+    if href.startswith("//"):
+        href = "https:" + href
+    qs = parse_qs(urlparse(href).query)
+    if "uddg" in qs:
+        return qs["uddg"][0]
+    return href
+
+
+def ddg_search(url):
+    """Search the DuckDuckGo HTML page for the exact page URL.
+    Returns FOUND / NOT_FOUND / ERROR."""
+    try:
+        r = requests.get("https://html.duckduckgo.com/html/",
+                         params={"q": url}, headers=HEADERS, timeout=TIMEOUT)
+    except Exception:
+        return ERROR
+    if r is None or r.status_code != 200:
+        return ERROR
+    html = r.text or ""
+    soup = BeautifulSoup(html, "html.parser")
+    links = [a.get("href", "") for a in soup.select("a.result__a")]
+    if not links:
+        low = html.lower()
+        if "no results" in low or "result__a" in html or 'class="results"' in html:
+            return NOT_FOUND
+        return ERROR
+    want = normalize_url(url)
+    for href in links:
+        if normalize_url(_ddg_target(href)) == want:
+            return FOUND
+    return NOT_FOUND
+
+
+def search_evidence(url):
+    """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises."""
+    return bing_search(url), ddg_search(url)
+
+
+# --------------------------------------------------------------------------
+# Sheet work
+# --------------------------------------------------------------------------
+def ensure_columns(ws, rows, hdr_i, labels, dry_run):
+    header = rows[hdr_i]
+    width = len(header)
+    while width and not clean_header(header[width - 1]):
+        width -= 1
+    cols, new = {}, []
+    for key, label in labels:
+        i = find_col(header, label)
+        if i is None:
+            i = width
+            width += 1
+            new.append((i, label))
+        cols[key] = i
+    if new and not dry_run:
+        if getattr(ws, "col_count", 0) < width:
+            ws.add_cols(width - ws.col_count)
+        write_cells(ws, [(hdr_i + 1, i, label) for i, label in new], "RAW")
+        try:
+            from check_links import col_letter
+
+            for i, _ in new:
+                ws.format("%s%d" % (col_letter(i), hdr_i + 1), {
+                    "backgroundColor": {"red": 0.08, "green": 0.13, "blue": 0.24},
+                    "textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}},
+                    "horizontalAlignment": "CENTER",
+                })
+        except Exception as e:  # cosmetic only
+            print("Note: could not style the new header cells (%s)." % e)
+    return cols, width
+
+
+def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence):
+    rows = ws.get_all_values()
+    hdr_i = None
+    for i, row in enumerate(rows[:15]):
+        if (find_col(row, cfg["url"]) is not None and find_col(row, cfg["status"]) is not None
+                and find_col(row, "Index status") is not None):
+            hdr_i = i
+            break
+    if hdr_i is None:
+        print("[%s] header row not found, skipped." % cfg["tab"])
+        return None
+
+    base = {
+        "url": find_col(rows[hdr_i], cfg["url"]),
+        "status": find_col(rows[hdr_i], cfg["status"]),
+        "index": find_col(rows[hdr_i], "Index status"),
+    }
+    cols, width = ensure_columns(ws, rows, hdr_i, [("last", "Last index check"), ("note", "Auto index note")], dry_run)
+    cols.update(base)
+
+    ue, raw = [], []  # (row_number, col_index, value)
+    stats = Counter()
+    report = {"tab": cfg["tab"], "checked": 0, "indexed": 0, "non_indexed": 0,
+              "waiting": 0, "conflict": 0, "error_retry": 0,
+              "indexed_rows": [], "non_indexed_rows": [], "waiting_rows": []}
+    stamp = today.isoformat()
+
+    for r_i in range(hdr_i + 1, len(rows)):
+        row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
+        url = row[cols["url"]].strip()
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        row_no = r_i + 1
+        status_now = norm_status(row[cols["status"]])
+        index_now = row[cols["index"]].strip()
+        note_now = row[cols["note"]].strip()
+        eligible = status_now.lower() == cfg["ok"].lower()
+        if not eligible or index_now.lower() == "indexed":
+            continue  # Indexed rows are never checked again; others are phase 1's job
+
+        last = parse_date(row[cols["last"]])
+        daily = any(m in note_now.lower() for m in RECHECK_MARKERS)
+        if not force and not daily and last and (today - last).days < recheck_days:
+            stats["not_due"] += 1
+            continue
+
+        bing, ddg = checker(url)
+        time.sleep(pause)
+        report["checked"] += 1
+        found = [s for s in (bing, ddg) if s == FOUND]
+        missing = [s for s in (bing, ddg) if s == NOT_FOUND]
+
+        if found and missing:
+            stats["conflict"] += 1
+            report["conflict"] += 1
+            report["waiting"] += 1
+            report["waiting_rows"].append({"url": url, "reason": "Search sources disagreed."})
+            raw.append((row_no, cols["note"], "%s Index check: conflicting search results — will re-check." % stamp))
+            raw.append((row_no, cols["last"], stamp))
+            action = "CONFLICT bing=%s ddg=%s, no status change" % (bing, ddg)
+        elif found:
+            n = len(found)
+            stats["indexed"] += 1
+            report["indexed"] += 1
+            report["indexed_rows"].append({"url": url})
+            ue.append((row_no, cols["index"], "Indexed"))
+            raw.append((row_no, cols["note"], "%s Indexed — confirmed in web search (%s)."
+                        % (stamp, "2 sources" if n == 2 else "1 source; other source unavailable")))
+            raw.append((row_no, cols["last"], stamp))
+            action = "INDEXED bing=%s ddg=%s" % (bing, ddg)
+        elif missing:
+            m = _MISS.search(note_now)
+            miss = (int(m.group(1)) if m else 0) + 1
+            if miss < 2:
+                stats["waiting"] += 1
+                report["waiting"] += 1
+                report["waiting_rows"].append({"url": url, "reason": "Not found in web search yet."})
+                raw.append((row_no, cols["note"], "%s Not found in web search yet (miss %d) — will re-check." % (stamp, miss)))
+                raw.append((row_no, cols["last"], stamp))
+                action = "NOT FOUND (miss %d), no status change" % miss
+            else:
+                stats["non_indexed"] += 1
+                report["non_indexed"] += 1
+                if index_now.lower() != "non-indexed":
+                    ue.append((row_no, cols["index"], "Non-indexed"))
+                    report["non_indexed_rows"].append({"url": url})
+                raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search after repeated checks." % stamp))
+                raw.append((row_no, cols["last"], stamp))
+                action = "NON-INDEXED (miss %d)" % miss
+        else:  # both sources ERROR - nothing is decided, retry on a later run
+            stats["error_retry"] += 1
+            report["error_retry"] += 1
+            raw.append((row_no, cols["note"], "%s Index check could not run — will retry." % stamp))
+            action = "ERROR bing=%s ddg=%s, untouched" % (bing, ddg)
+        print("row %d | %s | %s" % (row_no, url[:70], action))
+
+    if dry_run:
+        print("DRY RUN: nothing was written. Would change %d Index status cells." % len(ue))
+    else:
+        write_cells(ws, ue, "USER_ENTERED")  # the Index status dropdown values
+        write_cells(ws, raw, "RAW")
+    print("[%s] summary: %s" % (cfg["tab"], dict(stats)))
+    return {"stats": dict(stats), "ue": ue, "raw": raw, "cols": cols, "report": report}
+
+
+def run_all(spreadsheet, info, today, force=False, dry_run=False):
+    # `info` (the service account JSON) is accepted only so check_links.py can
+    # keep calling this the same way; phase 2 does not use Search Console.
+    results = {}
+    report_tabs = {}
+    for cfg in TABS:
+        try:
+            ws = spreadsheet.worksheet(cfg["tab"])
+        except Exception:
+            print("[%s] tab not found, skipped." % cfg["tab"])
+            continue
+        print("\n[%s]" % cfg["tab"])
+        res = run_tab(ws, cfg, today, force=force, dry_run=dry_run)
+        results[cfg["tab"]] = res
+        if res is not None:
+            report_tabs[cfg["tab"]] = res["report"]
+    save_report_phase("phase2", {"tabs": report_tabs})
+
+    # The PDF report is a side product: it must never fail the run.
+    try:
+        import send_report
+
+        send_report.main(dry_run=dry_run)
+    except Exception as e:
+        print("Report step failed (the check itself is complete): %s: %s" % (type(e).__name__, e))
+    return results
