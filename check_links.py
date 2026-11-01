@@ -10,7 +10,11 @@ Rules
 - HTTP 404 or 410                                                    -> Link status = 404
                                                                         Index status = Non-indexed
 - 404 link that is Live again and Index status is Non-indexed         -> Index status = Pending
-- Anything else (site blocks bots, timeout, link not found, PDF ...)  -> status is NOT changed,
+- A page that blocks the plain fetch (401/403/451) or whose link cannot be
+  confirmed in the plain HTML is retried once in a real Chromium browser
+  (Playwright). If the browser also gets a bot-check page or cannot confirm
+  the link, the verdict stays manual - a blocked page is never guessed Live.
+- Anything else (timeout, PDF ...)                                    -> status is NOT changed,
                                                                         a note is written in "Auto check note"
 - Rows with status Rejected, or without a URL, are skipped.
 - Indexed links are never re-checked for indexing here (indexing is phase 2).
@@ -29,7 +33,7 @@ import sys
 import time
 from collections import Counter
 from datetime import date, datetime, timezone
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -43,6 +47,7 @@ HEADERS = {
     "Upgrade-Insecure-Requests": "1",
 }
 BLOCKED_CODES = (401, 403, 451)
+BROWSER_FALLBACK = os.environ.get("BROWSER_FALLBACK", "1").lower() not in ("0", "false", "no")
 TIMEOUT = 20
 RETRY_CODES = {429, 500, 502, 503, 504}
 TAB_NAME = os.environ.get("SHEET_TAB", "Backlinks")
@@ -143,6 +148,112 @@ def find_target_link(html, base_url, t_host):
     return False, False
 
 
+def analyse_html(html, final_url, target, via_browser=False):
+    """Look for a clickable link to the target site in this HTML.
+
+    Returns a 'live' verdict dict, or None when no link can be confirmed.
+    """
+    t_host = target_host(target)
+    if not t_host:
+        return {"result": "live", "note": "Page opens. No target page is set, so the link itself was not checked."}
+    suffix = " (checked in a real browser)" if via_browser else ""
+
+    soup = BeautifulSoup(html, "html.parser")
+    for a in soup.find_all("a", href=True):
+        absolute = urljoin(final_url, a["href"].strip())
+        if host_of(absolute) == t_host:
+            rel = a.get("rel") or []
+            rel = " ".join(rel) if isinstance(rel, list) else str(rel)
+            note = "Link found" + (" (nofollow)" if "nofollow" in rel.lower() else "") + suffix + "."
+            return {"result": "live", "note": note}
+
+    found, nofollow = find_target_link(html, final_url, t_host)
+    if found:
+        return {"result": "live", "note": "Link found" + (" (nofollow)" if nofollow else "") + suffix + "."}
+    return None
+
+
+def _proxy_config():
+    """Proxy settings from the standard environment variables, in the shape
+    Playwright wants - or None for a direct connection. (The plain requests
+    fetch honours these variables by itself; Chromium needs them passed in.)
+    """
+    raw = ""
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        raw = os.environ.get(name, "").strip()
+        if raw:
+            break
+    if not raw:
+        return None
+    p = urlparse(raw)
+    if not p.hostname:
+        return None
+    server = "%s://%s" % (p.scheme or "http", p.hostname)
+    if p.port:
+        server += ":%d" % p.port
+    cfg = {"server": server}
+    if p.username:
+        cfg["username"] = unquote(p.username)
+    if p.password:
+        cfg["password"] = unquote(p.password)
+    return cfg
+
+
+def fetch_with_browser(url):
+    """Open the page in a real Chromium browser (Playwright).
+
+    Returns (status, final_url, html). status is None when no browser is
+    available or the page could not be opened at all, and -1 when the site
+    answered with a bot-check / challenge page - a challenge is never
+    'solved' or bypassed here, it just means the verdict stays manual.
+    """
+    if not BROWSER_FALLBACK:
+        return None, "", ""
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        return None, "", ""
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                ctx_kwargs = {"user_agent": UA, "locale": "en-US"}
+                proxy = _proxy_config()
+                if proxy:
+                    ctx_kwargs["proxy"] = proxy
+                ctx = browser.new_context(**ctx_kwargs)
+                page = ctx.new_page()
+                resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+                try:
+                    page.wait_for_load_state("networkidle", timeout=8000)
+                except Exception:
+                    pass
+                html = page.content()
+                final = page.url
+                status = resp.status if resp is not None else 200
+            finally:
+                browser.close()
+    except Exception:
+        return None, "", ""
+    low = html.lower()
+    if "cdn-cgi/challenge" in low or ("just a moment" in low and "cloudflare" in low):
+        return -1, final, html
+    return status, final, html
+
+
+def browser_verdict(url, target):
+    """Verdict from a real-browser visit, or None when the browser could not
+    produce a trustworthy answer either (blocked, challenge, error)."""
+    status, final, html = fetch_with_browser(url)
+    if status is None or status == -1:
+        return None
+    if status in (404, 410):
+        return {"result": "gone", "note": "Page returned %d (checked in a real browser)." % status}
+    if status in BLOCKED_CODES or status == 429 or status >= 500 or not (200 <= status < 300):
+        return None
+    return analyse_html(html, final, target, via_browser=True)
+
+
 def check_link(url, target):
     """Return {"result": live|gone|manual|retry, "note": text}."""
     r, err = fetch(url)
@@ -161,6 +272,9 @@ def check_link(url, target):
     if code in (404, 410):
         return {"result": "gone", "note": "Page returned %d." % code}
     if code in BLOCKED_CODES:
+        verdict = browser_verdict(url, target)
+        if verdict is not None:
+            return verdict
         return {"result": "manual", "note": "Site blocks automatic checks (HTTP %d). Check by hand." % code}
     if code == 429 or code >= 500:
         return {"result": "retry", "note": "Site answered HTTP %d. Will try again tomorrow." % code}
@@ -171,24 +285,18 @@ def check_link(url, target):
     if "html" not in ctype and "xml" not in ctype:
         return {"result": "manual", "note": "Not a normal web page (for example a PDF). Check by hand."}
 
+    verdict = analyse_html(r.text, r.url, target)
+    if verdict is not None:
+        return verdict
+
+    # The plain HTML has no confirmable link - the page may be built by
+    # JavaScript, so give a real browser one try before calling it manual.
+    verdict = browser_verdict(url, target)
+    if verdict is not None:
+        return verdict
+
     t_host = target_host(target)
-    if not t_host:
-        return {"result": "live", "note": "Page opens. No target page is set, so the link itself was not checked."}
-
-    soup = BeautifulSoup(r.text, "html.parser")
-    for a in soup.find_all("a", href=True):
-        absolute = urljoin(r.url, a["href"].strip())
-        if host_of(absolute) == t_host:
-            rel = a.get("rel") or []
-            rel = " ".join(rel) if isinstance(rel, list) else str(rel)
-            note = "Link found" + (" (nofollow)." if "nofollow" in rel.lower() else ".")
-            return {"result": "live", "note": note}
-
-    found, nofollow = find_target_link(r.text, r.url, t_host)
-    if found:
-        return {"result": "live", "note": "Link found" + (" (nofollow)." if nofollow else ".")}
-
-    if t_host in r.text.lower():
+    if t_host and t_host in r.text.lower():
         return {"result": "manual", "note": "Your domain is on the page but not as a clickable link. Check by hand."}
     return {
         "result": "manual",
