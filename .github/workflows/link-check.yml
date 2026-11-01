@@ -36,6 +36,9 @@ jobs:
       - name: Install packages
         run: pip install -r requirements.txt
 
+      - name: Install browser for blocked pages
+        run: python -m playwright install --with-deps chromium
+
       - name: Check links and update the sheet
         env:
           SHEET_ID: ${{ secrets.SHEET_ID }}
