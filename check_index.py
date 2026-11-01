@@ -38,6 +38,7 @@ report step runs (see send_report.py). A report failure never fails the run.
 import re
 import time
 from collections import Counter
+from datetime import date, timedelta
 from urllib.parse import parse_qs, unquote, urlparse
 
 import requests
@@ -99,11 +100,12 @@ def _bing_target(href):
     return href
 
 
-def bing_search(url):
-    """Search Bing for the exact page URL. Returns FOUND / NOT_FOUND / ERROR."""
+def _bing_query(query, url):
+    """One Bing search for `query`; FOUND when the exact page URL is among
+    the results. Returns FOUND / NOT_FOUND / ERROR."""
     try:
         r = requests.get("https://www.bing.com/search",
-                         params={"q": url}, headers=HEADERS, timeout=TIMEOUT)
+                         params={"q": query}, headers=HEADERS, timeout=TIMEOUT)
     except Exception:
         return ERROR
     if r is None or r.status_code != 200:
@@ -122,6 +124,16 @@ def bing_search(url):
     return NOT_FOUND
 
 
+def bing_search(url):
+    """Way 1: search Bing for the exact page URL."""
+    return _bing_query(url, url)
+
+
+def bing_site_search(url, phrase):
+    """Way 2: site:bare-domain with a quoted phrase."""
+    return _bing_query('site:%s "%s"' % (bare_host(url), phrase), url)
+
+
 def _ddg_target(href):
     """The real result URL behind a DuckDuckGo result link (the uddg=
     parameter of its /l/ redirect), or the href itself when direct."""
@@ -136,12 +148,12 @@ def _ddg_target(href):
     return href
 
 
-def ddg_search(url):
-    """Search the DuckDuckGo HTML page for the exact page URL.
-    Returns FOUND / NOT_FOUND / ERROR."""
+def _ddg_query(query, url):
+    """One DuckDuckGo HTML search for `query`; FOUND when the exact page
+    URL is among the results. Returns FOUND / NOT_FOUND / ERROR."""
     try:
         r = requests.get("https://html.duckduckgo.com/html/",
-                         params={"q": url}, headers=HEADERS, timeout=TIMEOUT)
+                         params={"q": query}, headers=HEADERS, timeout=TIMEOUT)
     except Exception:
         return ERROR
     if r is None or r.status_code != 200:
@@ -161,9 +173,349 @@ def ddg_search(url):
     return NOT_FOUND
 
 
+def ddg_search(url):
+    """Way 1: search the DuckDuckGo HTML page for the exact page URL."""
+    return _ddg_query(url, url)
+
+
+def ddg_site_search(url, phrase):
+    """Way 2: site:bare-domain with a quoted phrase."""
+    return _ddg_query('site:%s "%s"' % (bare_host(url), phrase), url)
+
+
+# --------------------------------------------------------------------------
+# The second way's phrases (site:bare-domain "phrase")
+# --------------------------------------------------------------------------
+def bare_host(url):
+    """Host for a site: query — bare domain: no scheme, no leading www.
+    (a www. prefix would restrict the search to that one subdomain)."""
+    host = urlparse(url or "").netloc.lower().split("@")[-1].split(":")[0]
+    return host[4:] if host.startswith("www.") else host
+
+
+def title_phrase(title):
+    """Quotable phrase from a page <title>: first segment before a '|'
+    separator, quote characters stripped."""
+    t = re.sub(r'["“”]', "", title or "")
+    t = re.sub(r"\s+", " ", t).strip()
+    if " | " in t:
+        t = t.split(" | ")[0].strip()
+    return t[:120] if _phrase_ok(t) else ""
+
+
+def slug_phrase(url):
+    """Quotable phrase from the URL slug itself — on article/guide URLs
+    the slug carries the title words, often plus a unique id."""
+    parts = [p for p in urlparse(url or "").path.split("/") if p]
+    if not parts:
+        return ""
+    seg = re.sub(r"\.[a-z0-9]+$", "", parts[-1], flags=re.I)
+    seg = re.sub(r"[-_]+", " ", unquote(seg))
+    seg = re.sub(r"\s+", " ", seg).strip()
+    if not _phrase_ok(seg):
+        return ""
+    words = seg.split(" ")
+    if len(words) > 10:
+        seg = " ".join(words[:9] + [words[-1]])
+    return seg[:120]
+
+
+def _phrase_ok(phrase):
+    """A phrase is usable when it is long enough to be specific: at
+    least 8 characters, or at least two words totalling 5+."""
+    return len(phrase) >= 8 or (" " in phrase and len(phrase) >= 5)
+
+
+def fetch_title(url):
+    """The page's <title>, or '' when the page cannot be read (blocked,
+    down, ...). Best-effort only: the slug phrase still applies."""
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=12)
+    except Exception:
+        return ""
+    if r is None or r.status_code != 200:
+        return ""
+    try:
+        soup = BeautifulSoup(r.text or "", "html.parser")
+        return soup.title.get_text() if soup.title else ""
+    except Exception:
+        return ""
+
+
+def _second_way(engine_fn, url, phrases, state):
+    """Run one engine's site: phrase searches until the page is found.
+    A clean full pass settles the state as NOT_FOUND (even when way 1
+    errored — the engine demonstrably answered); an error after a clean
+    answer means the net never completed, so the state becomes ERROR
+    and the row is retried on the next run instead of counting a miss."""
+    clean = False
+    for phrase in phrases:
+        r = engine_fn(url, phrase)
+        if r == FOUND:
+            return FOUND
+        if r == NOT_FOUND:
+            clean = True
+        elif r == ERROR and clean:
+            return ERROR
+    return NOT_FOUND if clean else state
+
+
+# --------------------------------------------------------------------------
+# Why a page might not be indexed (explanations for the note — these
+# never change a verdict, they only explain a not-found result)
+# --------------------------------------------------------------------------
+def _get(url, timeout=12):
+    """(status, text) for a GET; (None, '') when the request itself
+    failed (network, timeout)."""
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=timeout)
+    except Exception:
+        return None, ""
+    if r is None:
+        return None, ""
+    return r.status_code, (r.text or "")
+
+
+def sitemap_entries_from_robots(robots_text):
+    """The sitemap locations a site declares in its robots.txt — the
+    site itself says where its sitemaps live, and they are not always
+    at /sitemap.xml (Medium's is /sitemap/sitemap.xml)."""
+    out = []
+    for line in (robots_text or "").splitlines():
+        m = re.match(r"\s*sitemap:\s*(\S+)\s*$", line, flags=re.I)
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def _robots_blocked(robots_text, url):
+    """Whether this robots.txt content blocks the page for the crawlers
+    that matter (*, Googlebot, Bingbot). Longest match wins; an Allow
+    beats a Disallow of the same length."""
+    path = urlparse(url).path or "/"
+    groups, current = [], None
+    for raw_line in (robots_text or "").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        field, value = line.split(":", 1)
+        field, value = field.strip().lower(), value.strip()
+        if field == "user-agent":
+            if current is None or current["rules"]:
+                current = {"agents": [], "rules": []}
+                groups.append(current)
+            current["agents"].append(value.lower())
+        elif field in ("disallow", "allow") and current is not None:
+            current["rules"].append((field == "allow", value))
+    best = None
+    for g in groups:
+        if not any(a in ("*", "googlebot", "bingbot") for a in g["agents"]):
+            continue
+        for allow, rule_path in g["rules"]:
+            if not rule_path or not path.startswith(rule_path):
+                continue
+            if best is None or len(rule_path) > best[0] or (len(rule_path) == best[0] and allow):
+                best = (len(rule_path), allow)
+    return bool(best) and not best[1]
+
+
+def robots_state(url):
+    """(blocked, entries) from ONE robots.txt fetch. blocked is True /
+    False when the answer is known — a 404 means the site simply has no
+    robots rules (False) — and None when robots.txt could not be read
+    at all (network error or a server error). entries are the sitemap
+    locations the file declares."""
+    p = urlparse(url)
+    status, text = _get("%s://%s/robots.txt" % (p.scheme, p.netloc), timeout=10)
+    if status is None or status >= 500:
+        return None, []
+    if status == 404:
+        return False, []
+    if status != 200:
+        return None, []
+    return _robots_blocked(text, url), sitemap_entries_from_robots(text)
+
+
+def robots_blocks(url):
+    """True / False / None — see robots_state."""
+    return robots_state(url)[0]
+
+
+def _xml_unescape(text):
+    return (text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", '"').replace("&apos;", "'"))
+
+
+def _sitemap_locs(text):
+    return [m.strip() for m in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", text or "")]
+
+
+_MONTHS_SHORT = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+                 "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+
+
+def parse_sheet_date(raw):
+    """A sheet date cell ('29-Oct-2026', '2026-10-29', '29/10/2026') as
+    'YYYYMMDD'; '' when it cannot be understood."""
+    text = (raw or "").strip()
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if m:
+        return "%04d%02d%02d" % (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    m = re.match(r"^(\d{1,2})[-/ ]([A-Za-z]{3,})[-/ ](\d{4})", text)
+    if m and m.group(2)[:3].lower() in _MONTHS_SHORT:
+        return "%04d%02d%02d" % (int(m.group(3)), _MONTHS_SHORT[m.group(2)[:3].lower()], int(m.group(1)))
+    m = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4})", text)
+    if m:
+        return "%04d%02d%02d" % (int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    return ""
+
+
+def sitemap_window_days(created_ymd):
+    """The sitemap days to look at for a page created on `created_ymd`
+    ('YYYYMMDD'): the day itself first, then the days around it — 2
+    days before (early listing, time zones) and 7 days after (sitemap
+    generation often lags) — nearest first."""
+    if not re.match(r"^\d{8}$", created_ymd or ""):
+        return []
+    base = date(int(created_ymd[:4]), int(created_ymd[4:6]), int(created_ymd[6:8]))
+    return [(base + timedelta(days=o)).strftime("%Y%m%d")
+            for o in (0, 1, -1, 2, -2, 3, 4, 5, 6, 7)]
+
+
+def pick_sitemap_children(child_urls, cap_dated=12, cap_plain=4, window_days=None):
+    """(selected, complete) — which child sitemaps of an index to read.
+    Without a window: dated children (posts-2026-10-29.xml) newest
+    first, capped. With a window (from the sheet's creation date): only
+    the dated children inside the window — a page cannot be listed
+    before it existed — nearest day first, post-named files first
+    within a day. `complete` is what a firm NOT_LISTED answer
+    requires."""
+    dated, plain = [], []
+    for u in child_urls or []:
+        m = re.search(r"(\d{4})-(\d{2})-(\d{2})", u)
+        if m:
+            dated.append((m.group(1) + m.group(2) + m.group(3), u))
+        else:
+            plain.append(u)
+    if window_days:
+        in_window = [x for x in dated if x[0] in window_days]
+        in_window.sort(key=lambda x: (window_days.index(x[0]), 0 if "post" in x[1] else 1))
+        picked_dated = [u for _, u in in_window[:24]]
+        dated_covered = len(picked_dated) == len(in_window)
+    else:
+        dated.sort(key=lambda x: x[0], reverse=True)
+        picked_dated = [u for _, u in dated[:cap_dated]]
+        dated_covered = len(picked_dated) == len(dated)
+    picked_plain = plain[:cap_plain]
+    return picked_dated + picked_plain, dated_covered and len(picked_plain) == len(plain)
+
+
+def _sitemap_entry_outcome(entry_url, url, window_days=None):
+    """LISTED / NOT_LISTED / PARTIAL / UNREADABLE for one sitemap
+    location. An index is followed one level."""
+    status, text = _get(entry_url)
+    if status != 200 or not text:
+        return "UNREADABLE"
+    want = normalize_url(url)
+
+    def listed(body):
+        return any(normalize_url(_xml_unescape(loc)) == want for loc in _sitemap_locs(body))
+
+    if listed(text):
+        return "LISTED"
+    if "<sitemapindex" not in text:
+        return "NOT_LISTED"
+    selected, complete = pick_sitemap_children(_sitemap_locs(text), window_days=window_days)
+    for child in selected:
+        c_status, c_text = _get(child)
+        if c_status != 200:
+            return "PARTIAL"  # some files stayed unread
+        if listed(c_text):
+            return "LISTED"
+    return "NOT_LISTED" if complete else "PARTIAL"
+
+
+def sitemap_state(url, entries=None, created_raw=""):
+    """LISTED / NOT_LISTED / PARTIAL / UNKNOWN — whether the page
+    appears in the site's sitemap, read from the locations robots.txt
+    declares (or /sitemap.xml when it declares none). A sitemap lists
+    the pages a site asks search engines to crawl; being listed is NOT
+    proof of indexing, and not being listed is a common reason a page
+    never gets indexed. PARTIAL means a large sitemap was narrowed to
+    its most recent files and the page was not found there; UNKNOWN
+    means the sitemap could not be read at all."""
+    if entries is None:
+        entries = robots_state(url)[1]
+    if not entries:
+        p = urlparse(url)
+        entries = ["%s://%s/sitemap.xml" % (p.scheme, p.netloc)]
+    window_days = sitemap_window_days(parse_sheet_date(created_raw))
+    saw_complete = saw_partial = saw_unreadable = False
+    for entry in entries[:2]:
+        r = _sitemap_entry_outcome(entry, url, window_days)
+        if r == "LISTED":
+            return "LISTED"
+        if r == "NOT_LISTED":
+            saw_complete = True
+        elif r == "PARTIAL":
+            saw_partial = True
+        else:
+            saw_unreadable = True
+    if saw_complete and not saw_partial and not saw_unreadable:
+        return "NOT_LISTED"
+    if saw_partial or saw_complete:
+        return "PARTIAL"
+    return "UNKNOWN"
+
+
+def page_explainer(url, created_raw=""):
+    """Explanation suffix for a not-found note. Every diagnostic that
+    runs ends in a written outcome — a fact, or an explicit 'could not
+    be read' — never silence."""
+    out = ""
+    blocked, entries = robots_state(url)
+    if blocked:
+        out += " The site robots.txt blocks this page from crawlers, which can prevent indexing."
+    elif blocked is None:
+        out += " The site robots.txt could not be read."
+    sm = sitemap_state(url, entries, created_raw)
+    if sm == "LISTED":
+        out += " The page is listed in the site sitemap."
+    elif sm == "NOT_LISTED":
+        out += " The page is not listed in the site sitemap, which can prevent indexing."
+    elif sm == "PARTIAL":
+        if parse_sheet_date(created_raw):
+            out += " The page was not found in the site sitemap files around its creation date."
+        else:
+            out += " The page was not found in the most recent site sitemap files."
+    else:
+        out += " The site sitemap could not be read, so its listing could not be confirmed."
+    return out
+
+
 def search_evidence(url):
-    """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises."""
-    return bing_search(url), ddg_search(url)
+    """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises.
+    Two ways per engine: the exact URL as the query first; only when
+    that does not find the page, site:bare-domain with a quoted phrase
+    (the page title when it can be read, else the URL slug), still
+    matching the exact URL among the results."""
+    bing = bing_search(url)
+    ddg = ddg_search(url)
+    if bing == FOUND and ddg == FOUND:
+        return bing, ddg
+    phrases = []
+    tp = title_phrase(fetch_title(url))
+    if tp:
+        phrases.append(tp)
+    sp = slug_phrase(url)
+    if sp and sp != tp:
+        phrases.append(sp)
+    if phrases:
+        if bing != FOUND:
+            bing = _second_way(bing_site_search, url, phrases, bing)
+        if ddg != FOUND:
+            ddg = _second_way(ddg_site_search, url, phrases, ddg)
+    return bing, ddg
 
 
 # --------------------------------------------------------------------------
@@ -200,7 +552,7 @@ def ensure_columns(ws, rows, hdr_i, labels, dry_run):
     return cols, width
 
 
-def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence):
+def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence, explainer=page_explainer):
     rows = ws.get_all_values()
     hdr_i = None
     for i, row in enumerate(rows[:15]):
@@ -216,6 +568,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         "url": find_col(rows[hdr_i], cfg["url"]),
         "status": find_col(rows[hdr_i], cfg["status"]),
         "index": find_col(rows[hdr_i], "Index status"),
+        "date": find_col(rows[hdr_i], "Date"),
     }
     cols, width = ensure_columns(ws, rows, hdr_i, [("last", "Last index check"), ("note", "Auto index note")], dry_run)
     cols.update(base)
@@ -273,11 +626,16 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         elif missing:
             m = _MISS.search(note_now)
             miss = (int(m.group(1)) if m else 0) + 1
+            created_raw = row[cols["date"]].strip() if cols.get("date") is not None else ""
+            try:
+                suffix = explainer(url, created_raw)
+            except Exception:
+                suffix = ""
             if miss < 2:
                 stats["waiting"] += 1
                 report["waiting"] += 1
                 report["waiting_rows"].append({"url": url, "reason": "Not found in web search yet."})
-                raw.append((row_no, cols["note"], "%s Not found in web search yet (miss %d) — will re-check." % (stamp, miss)))
+                raw.append((row_no, cols["note"], "%s Not found in web search yet (miss %d) — will re-check.%s" % (stamp, miss, suffix)))
                 raw.append((row_no, cols["last"], stamp))
                 action = "NOT FOUND (miss %d), no status change" % miss
             else:
@@ -286,7 +644,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 if index_now.lower() != "non-indexed":
                     ue.append((row_no, cols["index"], "Non-indexed"))
                     report["non_indexed_rows"].append({"url": url})
-                raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search after repeated checks." % stamp))
+                raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search after repeated checks.%s" % (stamp, suffix)))
                 raw.append((row_no, cols["last"], stamp))
                 action = "NON-INDEXED (miss %d)" % miss
         else:  # both sources ERROR - nothing is decided, retry on a later run
