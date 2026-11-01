@@ -15,6 +15,7 @@ Sirf wahi links dekhti hai jinko last check hue 7 din ya zyada ho gaye (ya jo ka
 | Timeout ya site down (5xx) | badla nahi jata | badla nahi jata | "Will try again tomorrow" |
 
 - `Rejected` wali rows skip hoti hain. URL khali ho to row skip hoti hai.
+- Script apni pehchan ek aam browser (Chrome) jaisi bhejti hai. Agar site 403 de to page ka dusra host form (www. ke saath ya baghair) ek dafa try hota hai — wahan khul jaye to normal check hota hai.
 - Naye columns khud ban jate hain: **Last checked**, **Auto check note**. Aapka koi data change nahi hota.
 
 ## Phase 2: Indexing check
@@ -25,9 +26,7 @@ Har tab mein 2 naye columns khud ban jate hain: **Last index check** aur **Auto 
 
 | Page kahan hai | Kya hota hai |
 |---|---|
-| Aapki apni site (Search Console mein service account ko access hai) | Google Search Console API (free) se check hota hai, har 7 din tab tak jab tak Indexed na ho. Indexed ho to Index status = **Indexed**. Abhi nahi to **Non-indexed** aur wajah "Auto index note" mein. |
-| Kisi aur ki site (Medium, guest post ...) | Google free mein ye nahi batata. "Auto index note" mein ek click wala link **"Check on Google (site:)"** aata hai. Aap click karein, agar page result mein dikhe to Index status ko **Indexed** kar dein. Agli run mein link khud hat jata hai. |
-| Aapki site, lekin access nahi diya | Note mein "Check on Google (site:) \| no Search Console access yet" aata hai. Access de dein to agli run mein khud automatic ho jata hai. |
+| Har site — apni ho ya kisi aur ki | Index status ka faisla hamesha insaan karta hai; script khud Index status kabhi nahi badalti. Script har 7 din **Last index check** ki date lagati hai aur "Auto index note" mein click wala link **"Check on Google (site:)"** rakhti hai. Aap click karein, agar page result mein dikhe to Index status ko **Indexed** kar dein. Indexed hone ke baad agli run mein link khud hat jata hai. Apni sites ke pages ka asal index status Search Console ke andar sab se sahi dikhta hai — wahan dekh kar button lagayein. |
 
 ## Setup (sirf ek baar)
 
@@ -46,16 +45,14 @@ Har tab mein 2 naye columns khud ban jate hain: **Last index check** aur **Auto 
    - `GOOGLE_SERVICE_ACCOUNT_JSON` = downloaded `.json` file ka poora content
 4. **Actions** tab > **Backlink link checker** > **Run workflow**, `force` tick karein aur chalayein.
 
-### C. Phase 2 ke liye (apni sites ka automatic index check)
-1. Google Cloud (project `seo-bot`) mein **APIs & Services > Library** > `Google Search Console API` > **Enable**.
-2. https://search.google.com/search-console par jayein, apni site chunein > **Settings > Users and permissions > Add user**. Service account ka email daalein, permission **Restricted** rakhein (agar 403 error aaye to **Full** karein). Ye har site ke liye karna hai. Sirf site ka **Owner** user add kar sakta hai.
-3. Workflow dobara chalayein (`force` ke saath).
-
-Jin sites ka access nahi milta, un ke liye "Check on Google" wala link kaam aata rahega.
+### C. Phase 2 ke liye
+Kuch nahi chahiye. Phase 2 ab Search Console API istemal nahi karti — har site (apni bhi) manual check par hai, jaisa upar table mein likha hai. Google Cloud mein Search Console API enable karna ya service account ko Search Console mein add karna zaroori nahi.
 
 ## Agar masla aaye
 - `Missing secret`: secret ka naam bilkul wahi hona chahiye jo upar likha hai.
 - `SpreadsheetNotFound` ya permission error: Sheet service account ke email ke saath **Editor** ki tarah share nahi hui.
-- `API has not been used`: Google Cloud mein wo API enable nahi hui (Sheets ya Search Console).
-- Note mein "no Search Console access yet": step C2 baaqi hai ya service account ko us site par add nahi kiya.
+- `API has not been used`: Google Cloud mein Google Sheets API enable nahi hui.
 - Phase 2 error ke saath run lal (red) ho: phase 1 ka kaam phir bhi save ho chuka hota hai. Error ka message run ke log mein hota hai.
+
+## Dry run (bina kuch badle test)
+GitHub par **Actions > Backlink link checker > Run workflow** mein `dry_run` tick karke chalayein: script poori check karegi, log mein batayegi ke kya kya badalna tha, lekin sheet mein kuch write nahi karegi. Local par: `python check_links.py --dry-run`.
