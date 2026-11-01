@@ -391,7 +391,7 @@ def forum_verdict_from_html(html, final_url, target, via_browser=False):
     return None
 
 
-def browser_verdict(url, target, forum=False):
+def browser_verdict(url, target, forum=False, community=False):
     """Verdict from a real-browser visit, or None when the browser could not
     produce a trustworthy answer either (blocked, challenge, error)."""
     status, final, html = fetch_with_browser(url)
@@ -413,6 +413,13 @@ def browser_verdict(url, target, forum=False):
             "note": "Page is live, but your comment link was not found. Manual check: "
                     "it will be retried automatically.",
         }
+    if community:
+        # A community link can sit in the owner's own post (a normal link)
+        # or in their comment on someone else's post (a comment link).
+        verdict = forum_verdict_from_html(html, final, target, via_browser=True)
+        if verdict is not None and verdict["result"] == "live":
+            return verdict
+        return analyse_html(html, final, target, via_browser=True)
     return analyse_html(html, final, target, via_browser=True)
 
 
@@ -461,10 +468,71 @@ def reader_verdict(url, target, forum=False):
     }
 
 
-def check_link(url, target, forum=False):
+def pdf_verdict(url, target):
+    """Verdict for a PDF file (Type = PDF Submission rows, or any .pdf
+    URL): download it and look for the target link in its link
+    annotations and extracted text. Returns a verdict dict, or None
+    when the file could not be fetched or read at all - an unreadable
+    PDF is never treated as a verdict about the backlink."""
+    import io
+
+    t_host = target_host(target)
+    if not t_host:
+        return None
+    try:
+        from pypdf import PdfReader
+    except Exception:
+        return None
+    r, _err = fetch(url)
+    if r is not None and r.status_code in BLOCKED_CODES:
+        alt = alternate_url(url)
+        if alt:
+            r2, _e2 = fetch(alt)
+            if r2 is not None and r2.status_code == 200:
+                r = r2
+    if r is None or r.status_code != 200:
+        return None
+    data = getattr(r, "content", None)
+    if data is None:
+        data = (r.text or "").encode("utf-8", "ignore")
+    if b"%PDF" not in data[:1024]:
+        return None
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        hay = []
+        for page in reader.pages:
+            try:
+                hay.append(page.extract_text() or "")
+            except Exception:
+                pass
+            for annot in (page.get("/Annots") or []):
+                try:
+                    act = annot.get_object().get("/A")
+                    if act and act.get("/URI"):
+                        hay.append(str(act.get("/URI")))
+                except Exception:
+                    pass
+    except Exception:
+        return None
+    if t_host in "\n".join(hay).lower():
+        return {"result": "live", "note": "Link found in the PDF file."}
+    return {
+        "result": "manual",
+        "note": "The PDF file was read but your link was not found in it. Manual check: "
+                "it will be retried automatically.",
+    }
+
+
+def check_link(url, target, forum=False, community=False):
     """Return {"result": live|gone|manual|retry, "note": text}.
     forum=True for Type = Forum rows, whose link must be found inside a
-    comment / reply area - see forum_scan."""
+    comment / reply area - see forum_scan. community=True for Type =
+    Community rows, whose link may sit in the owner's own post (a normal
+    link) or in their comment (then the comment rule decides)."""
+    if url.lower().split("?")[0].split("#")[0].endswith(".pdf"):
+        verdict = pdf_verdict(url, target)
+        if verdict is not None:
+            return verdict
     r, err = fetch(url)
     if r is None:
         return {"result": "retry", "note": "Could not reach the page (%s). Will try again tomorrow." % type(err).__name__}
@@ -481,8 +549,10 @@ def check_link(url, target, forum=False):
     if code in (404, 410):
         return {"result": "gone", "note": "Page returned %d." % code}
     if code in BLOCKED_CODES:
-        verdict = browser_verdict(url, target, forum=forum)
+        verdict = browser_verdict(url, target, forum=forum, community=community)
         if verdict is not None:
+            if verdict["result"] == "live" and verdict["note"].startswith("Comment link found"):
+                verdict["comment"] = True
             return verdict
         verdict = reader_verdict(url, target, forum=forum)
         if verdict is not None:
@@ -500,11 +570,17 @@ def check_link(url, target, forum=False):
 
     ctype = r.headers.get("Content-Type", "").lower()
     if "html" not in ctype and "xml" not in ctype:
+        if "pdf" in ctype:
+            verdict = pdf_verdict(url, target)
+            if verdict is not None:
+                return verdict
         return {"result": "manual", "note": "Not a normal web page (for example a PDF). Check by hand."}
 
     if forum:
         verdict = forum_verdict_from_html(r.text, r.url, target)
         if verdict is not None:
+            if verdict["result"] == "live":
+                verdict["comment"] = True
             return verdict
         # No target link in the static HTML at all - the comments may be
         # rendered by JavaScript, so the ladder continues as usual.
@@ -512,6 +588,8 @@ def check_link(url, target, forum=False):
         if verdict is None:
             verdict = reader_verdict(url, target, forum=True)
         if verdict is not None:
+            if verdict["result"] == "live":
+                verdict["comment"] = True
             for k, v in page_meta(r.text).items():
                 verdict.setdefault(k, v)
             return verdict
@@ -521,6 +599,14 @@ def check_link(url, target, forum=False):
                     "it will be retried automatically.",
         }, **page_meta(r.text))
 
+    if community:
+        # A comment link settles the row at once; anything else falls
+        # through to the normal analysis (the owner's own post).
+        cv = forum_verdict_from_html(r.text, r.url, target)
+        if cv is not None and cv["result"] == "live":
+            cv["comment"] = True
+            return cv
+
     verdict = analyse_html(r.text, r.url, target)
     if verdict is not None:
         return verdict
@@ -528,7 +614,9 @@ def check_link(url, target, forum=False):
     # The plain HTML has no confirmable link - the page may be built by
     # JavaScript, so give a real browser one try, then the reader service,
     # before calling it manual.
-    verdict = browser_verdict(url, target)
+    verdict = browser_verdict(url, target, community=community)
+    if verdict is not None and verdict["result"] == "live" and verdict["note"].startswith("Comment link found"):
+        verdict["comment"] = True
     if verdict is None:
         verdict = reader_verdict(url, target)
     if verdict is not None:
@@ -652,6 +740,8 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
             raise SystemExit("Column '%s' not found in row %d." % (label, hdr_i + 1))
         cols[key] = i
     cols["type"] = find_col(header, "Type")  # optional; Forum rows check differently
+    cols["idx_checked"] = find_col(header, "Last index check")  # optional; comment rows set it
+    cols["idx_note"] = find_col(header, "Auto index note")  # optional; comment rows set it
 
     width = len(header)
     while width and not clean_header(header[width - 1]):
@@ -716,7 +806,8 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                 continue
 
         row_type = row[cols["type"]].strip().lower() if cols.get("type") is not None else ""
-        result = checker(url, row[cols["target"]], forum=(row_type == "forum"))
+        result = checker(url, row[cols["target"]], forum=(row_type == "forum"),
+                         community=(row_type == "community"))
         time.sleep(pause)
         kind, note = result["result"], result["note"]
         row_no = r_i + 1
@@ -731,6 +822,18 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                 report["new_live"].append({"url": url, "note": note})
             if status_now == "404" and index_now == "Non-indexed":
                 status_cells.append((row_no, cols["index"], "Pending"))
+            if result.get("comment"):
+                # A comment backlink (Forum, or a Community comment) is
+                # confirmed by the comment link itself - the same
+                # evidence sets the Index status (owner's rule,
+                # 2026-11-01); no search round applies to these rows.
+                if index_now != "Indexed":
+                    status_cells.append((row_no, cols["index"], "Indexed"))
+                if cols.get("idx_note") is not None:
+                    raw_cells.append((row_no, cols["idx_note"], "%s Indexed — your comment link "
+                                      "was found on the page." % today.isoformat()))
+                if cols.get("idx_checked") is not None:
+                    raw_cells.append((row_no, cols["idx_checked"], today.isoformat()))
         elif kind == "gone":
             if status_now != "404":
                 status_cells.append((row_no, cols["status"], "404"))

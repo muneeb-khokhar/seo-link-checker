@@ -622,6 +622,8 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         "index": find_col(rows[hdr_i], "Index status"),
         "date": find_col(rows[hdr_i], "Date"),
     }
+    t_col = find_col(rows[hdr_i], "Type")
+    cn_col = find_col(rows[hdr_i], "Auto check note")
     cols, width = ensure_columns(ws, rows, hdr_i, [("last", "Last index check"), ("note", "Auto index note")], dry_run)
     cols.update(base)
 
@@ -644,6 +646,18 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         eligible = status_now.lower() == cfg["ok"].lower()
         if not eligible or index_now.lower() == "indexed":
             continue  # Indexed rows are never checked again; others are phase 1's job
+
+        row_type = row[t_col].strip().lower() if t_col is not None else ""
+        if row_type == "social bookmarking":
+            stats["skipped_type"] += 1
+            continue  # live check only - indexing is off for bookmarks (owner's rule)
+        if row_type == "forum":
+            stats["skipped_type"] += 1
+            continue  # a forum row's index status follows its comment link, not search
+        if (row_type == "community" and cn_col is not None
+                and "comment link found" in row[cn_col].lower()):
+            stats["skipped_type"] += 1
+            continue  # a community comment row - same comment-evidence rule
 
         last = parse_date(row[cols["last"]])
         daily = any(m in note_now.lower() for m in RECHECK_MARKERS)
