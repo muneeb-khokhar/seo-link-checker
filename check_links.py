@@ -778,6 +778,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true", help="check every link now, ignore the 7-day rule")
     ap.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
+    ap.add_argument("--no-index", action="store_true",
+                    help="skip phase 2 (indexing runs on its own schedule, 13:00 PKT)")
     args = ap.parse_args()
     force = args.force or os.environ.get("FORCE", "").lower() in ("true", "1", "yes")
     dry_run = args.dry_run or os.environ.get("DRY_RUN", "").lower() in ("true", "1", "yes")
@@ -786,6 +788,9 @@ def main():
     run(ws, today, force=force, dry_run=dry_run)
 
     print("\n=== Phase 2: indexing ===")
+    if args.no_index or os.environ.get("SKIP_INDEX", "").lower() in ("true", "1", "yes"):
+        print("Skipped: the indexing phase runs on its own schedule (13:00 PKT).")
+        return 0
     try:
         import check_index
 
