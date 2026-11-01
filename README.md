@@ -1,97 +1,97 @@
 # SEO Link Checker (Phase 1: live / 404, Phase 2: indexing, Report: PDF email)
 
-Ye script har din GitHub ke server par chalti hai (aapka computer off ho tab bhi) aur teen kaam karti hai: links ka live/404 check, un ka index check, aur run ki PDF report email.
+This script runs every day on GitHub's servers (even when your computer is off) and does three things: checks links for live/404, checks their indexing, and emails a PDF report of the run.
 
-## Phase 1: Backlinks tab ka live / 404 check
+## Phase 1: Live / 404 check on the Backlinks tab
 
-Script page ko is tartib se kholne ki koshish karti hai — pehla tareeqa na chale to agla:
+The script tries to open each page in this order — if the first method fails, it tries the next:
 
-1. **Aam fetch** — browser (Chrome) jaisi pehchan ke saath page lena.
-2. **Dusra host form** — site 403 de to www. ke saath / baghair wala form ek dafa try hota hai.
-3. **Asal browser** — page phir bhi na khule, ya khule lekin link plain HTML mein confirm na ho (JavaScript se banta ho), to page ek dafa asal Chromium browser (Playwright) mein khulta hai. Site browser ko bot-check/captcha wala page dikhaye to script wahan ruk jati hai — challenge solve ya bypass nahi hota.
-4. **Reader service** — aakhir mein page ek public reader service (r.jina.ai) se parha jata hai, jo page ka text/Markdown deti hai; us mein aapki site ka link mil jaye to Live confirm ho jata hai. Ye service bohat si blocked ya JavaScript wali sites par kaam karti hai, lekin har blocked site nahi kholti — kuch sites is service ko bhi block kar deti hain. Waisa ho to ye step "available nahi" samjha jata hai, page ke khilaf saboot nahi.
+1. **Normal fetch** — fetches the page with a browser-like (Chrome) identity.
+2. **Alternate host form** — if the site returns 403, the www. / non-www. form is tried once.
+3. **Real browser** — if the page still does not open, or opens but the link cannot be confirmed in the plain HTML (because it is built with JavaScript), the page is opened once in a real Chromium browser (Playwright). If the site shows the browser a bot-check/captcha page, the script stops there — challenges are never solved or bypassed.
+4. **Reader service** — finally, the page is read through a public reader service (r.jina.ai), which returns the page as text/Markdown; if your site's link is found in it, the link is confirmed Live. This service works on many blocked or JavaScript-heavy sites, but it does not open every blocked site — some sites block this service too. When that happens, this step counts as "not available", not as evidence against the page.
 
-| Page ka natija | Link status | Index status | Note column mein |
+| Page result | Link status | Index status | In the note column |
 |---|---|---|---|
-| Kisi bhi tareeqay se page khula aur aapki site ka link maujood | Live | (404 se wapas aaya ho aur Non-indexed ho to Pending) | "Link found." (browser se confirm ho to "checked in a real browser", reader se ho to "confirmed through a reader service") |
-| Page 404 ya 410 | 404 | Non-indexed | "Page returned 404." |
-| Har tareeqa fail — page confirm na ho saka | badla nahi jata | badla nahi jata | "Manual check: ..." (wajah ke saath) |
-| Timeout ya site down (5xx) | badla nahi jata | badla nahi jata | "Will try again tomorrow" |
+| Page opened by any method and your site's link is present | Live | (Pending if it came back from 404 and was Non-indexed) | "Link found." ("checked in a real browser" if confirmed in the browser, "confirmed through a reader service" if via the reader) |
+| Page 404 or 410 | 404 | Non-indexed | "Page returned 404." |
+| Every method failed — page could not be confirmed | unchanged | unchanged | "Manual check: ..." (with the reason) |
+| Timeout or site down (5xx) | unchanged | unchanged | "Will try again tomorrow" |
 
-- **Rozana dobara koshish:** jis row ka aakhri natija confirm na hua ho (note mein "Manual check" ya "Check by hand") wo **har roz ki run** mein dobara check hoti hai, jab tak Live ya 404 confirm na ho jaye. Confirm shuda rows ka check 7 din ke waqfay se hota hai.
-- `Rejected` wali rows skip hoti hain. URL khali ho to row skip hoti hai.
-- Columns jo istemal hote hain: **Last checked**, **Auto check note** (na hon to khud ban jate hain). Aapke apne **Notes** column ko script kabhi nahi likhti.
+- **Daily retry:** any row whose last result was not confirmed (its note says "Manual check" or "Check by hand") is checked again in **every daily run** until Live or 404 is confirmed. Confirmed rows are re-checked every 7 days.
+- `Rejected` rows are skipped. A row with an empty URL is skipped.
+- Columns used: **Last checked** and **Auto check note** (created automatically if missing). The script never writes to your own **Notes** column.
 
-## Phase 2: Indexing check — khud faisla, search ke saboot se
+## Phase 2: Indexing check — decided by the script itself, from search evidence
 
-Kin rows ko dekhti hai: Backlinks tab mein **Live** links, aur Blogs, Product Pages, Solution Pages, Case Studies mein **Published** rows, jinka Index status abhi **Indexed** nahi hai. Indexed hone ke baad us row ka index check band ho jata hai (live check chalta rehta hai). 404 wali rows skip hoti hain.
+Which rows are checked: **Live** links on the Backlinks tab whose Index status is not yet **Indexed**. Once a row is Indexed, its index checks stop (live checks continue). 404 rows are skipped.
 
-Har due row ke liye script page ka exact URL **do alag sources** par search karti hai: **Bing** aur **DuckDuckGo**. Har source ka jawab hota hai: **FOUND** (exact URL results mein maujood), **NOT_FOUND** (search theek chali, URL nahi mila), ya **ERROR** (search chal hi nahi saki — block/timeout).
+For every due row, the script searches the page's exact URL on **two separate sources: Bing** and **DuckDuckGo**. Each source answers: **FOUND** (the exact URL is in the results), **NOT_FOUND** (the search ran fine, the URL was not there), or **ERROR** (the search could not run — block/timeout).
 
-| Dono sources ka jawab | Index status | Note |
+| Answers from the two sources | Index status | Note |
 |---|---|---|
 | FOUND + FOUND | **Indexed** | "Indexed — confirmed in web search (2 sources)." |
 | FOUND + ERROR | **Indexed** | "Indexed — confirmed in web search (1 source; other source unavailable)." |
-| FOUND + NOT_FOUND (ikhtilaf) | badla nahi jata | "Index check: conflicting search results — will re-check." — row agli run mein dobara check hoti hai |
-| NOT_FOUND + NOT_FOUND, pehli dafa | badla nahi jata | "Not found in web search yet (miss 1) — will re-check." — row agli run mein dobara check hoti hai |
-| NOT_FOUND + NOT_FOUND, dusri dafa lagatar | **Non-indexed** | "Non-indexed — not found in web search after repeated checks." |
-| ERROR + ERROR | badla nahi jata, date bhi nahi lagti | "Index check could not run — will retry." |
+| FOUND + NOT_FOUND (disagreement) | unchanged | "Index check: conflicting search results — will re-check." — the row is checked again in the next run |
+| NOT_FOUND + NOT_FOUND, first time | unchanged | "Not found in web search yet (miss 1) — will re-check." — the row is checked again in the next run |
+| NOT_FOUND + NOT_FOUND, second time in a row | **Non-indexed** | "Non-indexed — not found in web search after repeated checks." |
+| ERROR + ERROR | unchanged, and no date is stamped | "Index check could not run — will retry." |
 
-Usool: status sirf tab badalta hai jab saboot us ke haq mein ho. Saboot adhoora ya mukhalif ho to script andaza nahi lagati — row agli run mein dobara check ho jati hai.
+Principle: a status changes only when the evidence supports it. If the evidence is incomplete or conflicting, the script does not guess — the row is simply checked again in the next run.
 
-Har tab mein 2 columns istemal hote hain: **Last index check** aur **Auto index note** (na hon to khud ban jate hain). Aapke apne **Notes** column ko script kabhi nahi likhti.
+Two columns are used: **Last index check** and **Auto index note** (created automatically if missing). The script never writes to your own **Notes** column.
 
-## "Manual check" ka matlab
+## What "Manual check" means
 
-Note mein **"Manual check"** ka matlab hai: script ne saare tareeqay azma liye (aam fetch, dusra host form, asal browser, reader service) lekin page confirm nahi ho saka — masalan site ne server ko har tareeqay se block kar diya. Aisi row:
+"Manual check" in the note means: the script tried every method (normal fetch, alternate host form, real browser, reader service) but could not confirm the page — for example, the site blocked the server in every way. Such a row:
 
-- roz ki run mein **khud dobara** check hoti rehti hai, aur
-- PDF report ke **"Needs manual check"** hisse mein aa jati hai, taake chaahein to aap khud browser mein khol kar dekh saken.
+- keeps being re-checked automatically in every daily run, and
+- appears in the **"Needs manual check"** section of the PDF report, so you can open it in your own browser if you want to.
 
 ## Report: PDF email
 
-Har run ke aakhir mein, agar us run mein kuch check hua ho, script ek **PDF report** banati hai: aasan alfaz mein khulasa (kitne pages check hue, kitne Live, kitne 404, kitne manual check ke muntazir, kitne naye Indexed / Non-indexed hue) aur har tab ki ahem rows ki chhoti table. Kuch check hi na hua ho to koi email nahi jati.
+At the end of every run in which anything was checked, the script builds a **PDF report**: a plain-language summary (how many pages were checked, how many Live, how many 404, how many waiting for manual check, how many newly Indexed / Non-indexed) and a short table of the important rows. If nothing was checked, no email is sent.
 
-Email sirf tab jati hai jab teeno secrets set hon (neeche Setup dekhein). PDF ya email ke text mein **report wasool karne wale ka email address kahin print nahi hota**.
+The email is sent only when all three secrets are set (see Setup below). The recipient's email address is **not printed anywhere** in the PDF or the email text.
 
-**Report wali email badalna ho to:** Repo > **Settings > Secrets and variables > Actions** > `REPORT_EMAIL_TO` ko **Edit** karke nayi email likh dein. Code mein kuch badalna nahi padta; agli run se report nayi email par jayegi.
+**To change the report email:** Repo > **Settings > Secrets and variables > Actions** > **Edit** `REPORT_EMAIL_TO` and enter the new email. No code change is needed; from the next run, reports go to the new address.
 
-## Setup (sirf ek baar)
+## Setup (one time only)
 
-### A. Google service account (script ko Sheet tak raasta dene ke liye)
-1. https://console.cloud.google.com par jayein, naya project banayein (naam: `seo-bot`).
-2. **APIs & Services > Library** mein `Google Sheets API` dhoondein aur **Enable** karein.
-3. **IAM & Admin > Service Accounts > Create service account** (naam: `link-checker`), **Done** dabayein. Koi role nahi chahiye.
-4. Bani hui service account kholein > **Keys > Add key > Create new key > JSON**. Ek `.json` file download hogi. Isko kisi ko na dein.
-5. Service account ka email copy karein (`...@...iam.gserviceaccount.com`). Google Sheet kholein > **Share** > ye email **Editor** ki tarah add karein.
+### A. Google service account (gives the script access to the Sheet)
+1. Go to https://console.cloud.google.com and create a new project (name: `seo-bot`).
+2. In **APIs & Services > Library**, find `Google Sheets API` and **Enable** it.
+3. **IAM & Admin > Service Accounts > Create service account** (name: `link-checker`), press **Done**. No role is needed.
+4. Open the service account > **Keys > Add key > Create new key > JSON**. A `.json` file will download. Do not share it with anyone.
+5. Copy the service account's email (`...@...iam.gserviceaccount.com`). Open the Google Sheet > **Share** > add this email as **Editor**.
 
 ### B. GitHub
-1. GitHub par **New repository** banayein, naam `seo-link-checker`, **Private** rakhein.
-2. Files upload karein. `.github/workflows/link-check.yml` GitHub par **Add file > Create new file** se banayein (chhupa hua folder drag se upload nahi hota).
-3. Repo mein **Settings > Secrets and variables > Actions > New repository secret** se ye secrets banayein:
-   - `SHEET_ID` = Sheet ke URL ka ID
-   - `GOOGLE_SERVICE_ACCOUNT_JSON` = downloaded `.json` file ka poora content
-   - Report email ke liye (teeno lazmi hain, warna report sirf PDF ban kar reh jati hai, email nahi jati):
-     - `REPORT_EMAIL_TO` = jis email par report jaye
-     - `SMTP_USER` = bhejne wala Gmail address
-     - `SMTP_APP_PASSWORD` = us Gmail account ka **App Password** (Google Account > Security > 2-Step Verification > App passwords se banta hai; aam password kaam nahi karega)
-4. Workflow file mein teeno report secrets ko `Check links and update the sheet` step ke `env:` mein bhi likhna hai:
+1. On GitHub, create a **New repository**, name it `seo-link-checker`, keep it **Private**.
+2. Upload the files. Create `.github/workflows/link-check.yml` on GitHub via **Add file > Create new file** (the hidden folder does not upload by drag-and-drop).
+3. In the repo, create these secrets via **Settings > Secrets and variables > Actions > New repository secret**:
+   - `SHEET_ID` = the ID from the Sheet's URL
+   - `GOOGLE_SERVICE_ACCOUNT_JSON` = the full content of the downloaded `.json` file
+   - For the report email (all three are required, otherwise the report is only built as a PDF and no email is sent):
+     - `REPORT_EMAIL_TO` = the email that should receive the report
+     - `SMTP_USER` = the sending Gmail address
+     - `SMTP_APP_PASSWORD` = that Gmail account's **App Password** (created under Google Account > Security > 2-Step Verification > App passwords; the normal password will not work)
+4. The three report secrets must also be written in the workflow file, in the `env:` of the `Check links and update the sheet` step:
    ```yaml
    REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
    SMTP_USER: ${{ secrets.SMTP_USER }}
    SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
    ```
-5. **Actions** tab > **Backlink link checker** > **Run workflow**, `force` tick karein aur chalayein.
+5. **Actions** tab > **Backlink link checker** > **Run workflow**, tick `force` and run it.
 
-### C. Phase 2 ke liye
-Kuch nahi chahiye. Phase 2 Search Console API istemal nahi karti; index ka faisla upar wali table ke mutabiq search ke saboot se khud hota hai.
+### C. For Phase 2
+Nothing is needed. Phase 2 does not use the Search Console API; indexing is decided from search evidence, as in the table above.
 
-## Agar masla aaye
-- `Missing secret`: secret ka naam bilkul wahi hona chahiye jo upar likha hai.
-- `SpreadsheetNotFound` ya permission error: Sheet service account ke email ke saath **Editor** ki tarah share nahi hui.
-- `API has not been used`: Google Cloud mein Google Sheets API enable nahi hui.
-- `Report email not configured — skipped.`: teeno report secrets mein se koi ek bhi set nahi, ya workflow ke `env:` mein nahi likha gaya.
-- Phase 2 error ke saath run lal (red) ho: phase 1 ka kaam phir bhi save ho chuka hota hai. Error ka message run ke log mein hota hai. Report na banne ya email fail hone se run lal nahi hoti — wo sirf log mein note ho jata hai.
+## Troubleshooting
+- `Missing secret`: the secret name must be exactly as written above.
+- `SpreadsheetNotFound` or a permission error: the Sheet has not been shared with the service account email as **Editor**.
+- `API has not been used`: the Google Sheets API has not been enabled in Google Cloud.
+- `Report email not configured — skipped.`: one of the three report secrets is not set, or not written in the workflow `env:`.
+- If a run goes red with a Phase 2 error: Phase 1's work is still saved. The error message is in the run log. A report or email failure does not make the run red — it is only noted in the log.
 
-## Dry run (bina kuch badle test)
-GitHub par **Actions > Backlink link checker > Run workflow** mein `dry_run` tick karke chalayein: script poori check karegi, log mein batayegi ke kya kya badalna tha (Index status ki tabdeeliyan bhi), lekin sheet mein kuch write nahi karegi. Report ki PDF banegi lekin email nahi jayegi. Local par: `python check_links.py --dry-run`. Sirf report alag se banani ho to: `python send_report.py`.
+## Dry run (test without changing anything)
+On GitHub, run **Actions > Backlink link checker > Run workflow** with `dry_run` ticked: the script runs the full check and shows in the log what would have changed (including Index status changes), but writes nothing to the sheet. The report PDF is built but no email is sent. Locally: `python check_links.py --dry-run`. To build only the report separately: `python send_report.py`.
