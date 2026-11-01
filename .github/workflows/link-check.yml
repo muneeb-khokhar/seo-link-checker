@@ -9,6 +9,10 @@ on:
         description: "Check every link now (ignore the 7-day rule)"
         type: boolean
         default: false
+      dry_run:
+        description: "Dry run: show what would change, write nothing to the sheet"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,4 +41,5 @@ jobs:
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           FORCE: ${{ inputs.force }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: python check_links.py

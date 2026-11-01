@@ -18,6 +18,8 @@ Rules
 Run:  python check_links.py            (normal, respects the 7-day rule)
       python check_links.py --force    (check every link now)
       python check_links.py --dry-run  (show what would change, write nothing)
+      FORCE=true / DRY_RUN=true environment variables do the same as the flags
+      (the GitHub Actions workflow passes its inputs this way).
 """
 import argparse
 import json
@@ -32,7 +34,15 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
-UA = "Mozilla/5.0 (compatible; AidanCreativesLinkChecker/1.0)"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+HEADERS = {
+    "User-Agent": UA,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Upgrade-Insecure-Requests": "1",
+}
+BLOCKED_CODES = (401, 403, 451)
 TIMEOUT = 20
 RETRY_CODES = {429, 500, 502, 503, 504}
 TAB_NAME = os.environ.get("SHEET_TAB", "Backlinks")
@@ -66,7 +76,7 @@ def fetch(url):
         try:
             r = requests.get(
                 url,
-                headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8"},
+                headers=HEADERS,
                 timeout=TIMEOUT,
                 allow_redirects=True,
             )
@@ -81,16 +91,76 @@ def fetch(url):
     return None, last
 
 
+def alternate_url(url):
+    """The same page with the host's www. form flipped (www.x <-> x), or None.
+
+    Some sites block or serve differently on one host form only, so a blocked
+    page gets one retry on the other form before it is called 'manual'.
+    """
+    p = urlparse((url or "").strip())
+    if p.scheme not in ("http", "https") or not p.netloc:
+        return None
+    host = p.netloc
+    if host.lower().startswith("www."):
+        flipped = host[4:]
+    else:
+        flipped = "www." + host
+    if not flipped or flipped == host:
+        return None
+    return p._replace(netloc=flipped).geturl()
+
+
+_A_TAG = re.compile(r"<a\b[^>]*>", re.IGNORECASE | re.DOTALL)
+_HREF = re.compile(r"""href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
+_REL = re.compile(r"""rel\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.IGNORECASE)
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_SCRIPT_STYLE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+
+
+def _attr(tag, pattern):
+    m = pattern.search(tag)
+    if not m:
+        return ""
+    return next((g for g in m.groups() if g is not None), "")
+
+
+def find_target_link(html, base_url, t_host):
+    """Raw-HTML fallback search for a real <a href> pointing at t_host.
+
+    BeautifulSoup misses anchors in badly malformed markup; this scans the raw
+    page instead. HTML comments and script/style blocks are stripped first, so
+    a commented-out or scripted example link does not count.
+    Returns (found, nofollow).
+    """
+    text = _SCRIPT_STYLE.sub(" ", _COMMENT.sub(" ", html or ""))
+    for m in _A_TAG.finditer(text):
+        tag = m.group(0)
+        href = _attr(tag, _HREF)
+        if not href:
+            continue
+        if host_of(urljoin(base_url, href.strip())) == t_host:
+            return True, "nofollow" in _attr(tag, _REL).lower()
+    return False, False
+
+
 def check_link(url, target):
     """Return {"result": live|gone|manual|retry, "note": text}."""
     r, err = fetch(url)
     if r is None:
         return {"result": "retry", "note": "Could not reach the page (%s). Will try again tomorrow." % type(err).__name__}
 
+    if r.status_code in BLOCKED_CODES:
+        # one retry on the other host form (www. <-> bare) before giving up
+        alt = alternate_url(url)
+        if alt:
+            r2, _err2 = fetch(alt)
+            if r2 is not None and r2.status_code not in BLOCKED_CODES:
+                r = r2
+
     code = r.status_code
     if code in (404, 410):
         return {"result": "gone", "note": "Page returned %d." % code}
-    if code in (401, 403, 451):
+    if code in BLOCKED_CODES:
         return {"result": "manual", "note": "Site blocks automatic checks (HTTP %d). Check by hand." % code}
     if code == 429 or code >= 500:
         return {"result": "retry", "note": "Site answered HTTP %d. Will try again tomorrow." % code}
@@ -113,6 +183,10 @@ def check_link(url, target):
             rel = " ".join(rel) if isinstance(rel, list) else str(rel)
             note = "Link found" + (" (nofollow)." if "nofollow" in rel.lower() else ".")
             return {"result": "live", "note": note}
+
+    found, nofollow = find_target_link(r.text, r.url, t_host)
+    if found:
+        return {"result": "live", "note": "Link found" + (" (nofollow)." if nofollow else ".")}
 
     if t_host in r.text.lower():
         return {"result": "manual", "note": "Your domain is on the page but not as a clickable link. Check by hand."}
@@ -294,10 +368,11 @@ def main():
     ap.add_argument("--force", action="store_true", help="check every link now, ignore the 7-day rule")
     ap.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
     args = ap.parse_args()
-    force = args.force or os.environ.get("FORCE", "").lower() == "true"
+    force = args.force or os.environ.get("FORCE", "").lower() in ("true", "1", "yes")
+    dry_run = args.dry_run or os.environ.get("DRY_RUN", "").lower() in ("true", "1", "yes")
     today = datetime.now(timezone.utc).date()
     ws = open_worksheet()
-    run(ws, today, force=force, dry_run=args.dry_run)
+    run(ws, today, force=force, dry_run=dry_run)
 
     print("\n=== Phase 2: indexing ===")
     try:
@@ -305,7 +380,7 @@ def main():
 
         check_index.run_all(
             ws.spreadsheet, json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]), today,
-            force=force, dry_run=args.dry_run,
+            force=force, dry_run=dry_run,
         )
     except Exception as e:  # phase 1 is already saved; make the failure visible (red run)
         print("Phase 2 (indexing) failed: %s: %s" % (type(e).__name__, e))
