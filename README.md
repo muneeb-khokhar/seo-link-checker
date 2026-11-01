@@ -49,7 +49,7 @@ Two columns are used: **Last index check** and **Auto index note**. The script n
 
 ## Report: PDF email
 
-At the end of the Phase 2 run, if anything was checked that day, the script builds a **PDF report**: a plain-language summary (how many pages were checked, how many Live, how many 404, how many waiting for manual check, how many newly Indexed / Non-indexed) and a short table of the important rows. If nothing was checked, no email is sent.
+At the end of the daily run, the script builds a **PDF report** and emails it. The report has three parts: (1) a plain-language summary of what this run did (how many pages were checked, how many Live, how many 404, how many waiting for manual check, how many newly Indexed / Non-indexed); (2) the current status of **every** backlink, read fresh from the sheet at report time - totals plus one row per backlink; and (3) the latest checker notes for every backlink. Both checkers - the server script and the browser extension - write their notes into the same sheet columns, so the work of both appears in the report. If the sheet cannot be read, the report falls back to the run data only.
 
 The email is sent only when all three secrets are set (see Setup below). The recipient's email address is **not printed anywhere** in the PDF or the email text.
 
