@@ -19,10 +19,12 @@ How the Index status is decided (fully automatic, from web search evidence)
       -> Index status = Indexed.
 - One FOUND and the other NOT_FOUND (the sources disagree)
       -> no status change; the row is checked again on the next run.
-- Both NOT_FOUND, first time
-      -> no status change; the row is checked again on the next run.
-- Both NOT_FOUND, second time in a row
-      -> Index status = Non-indexed.
+- No source FOUND and at least one source NOT_FOUND
+      -> Index status = Non-indexed, straight away (decided 2026-11-01:
+         one clean not-found is enough; there is no two-miss wait).
+         "Non-indexed" means "not in the index today", not a final
+         judgement: the row is re-checked every 7 days and flips back
+         to Indexed as soon as a search finds it.
 - Both ERROR
       -> nothing changes and no date is stamped; the next run tries again.
 A status is only ever written when the evidence supports it - the script
@@ -56,7 +58,6 @@ NOT_FOUND = "NOT_FOUND"
 ERROR = "ERROR"
 TIMEOUT = 20
 RECHECK_MARKERS = ("will re-check", "will retry")
-_MISS = re.compile(r"\(miss (\d+)\)")
 
 
 # --------------------------------------------------------------------------
@@ -624,29 +625,24 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             raw.append((row_no, cols["last"], stamp))
             action = "INDEXED bing=%s ddg=%s" % (bing, ddg)
         elif missing:
-            m = _MISS.search(note_now)
-            miss = (int(m.group(1)) if m else 0) + 1
+            # One clean not-found is enough (decided 2026-11-01): the row
+            # is marked Non-indexed now and re-checked every 7 days until
+            # a search finds it. The note carries no re-check marker, so
+            # the 7-day rhythm applies - not the daily retry.
             created_raw = row[cols["date"]].strip() if cols.get("date") is not None else ""
             try:
                 suffix = explainer(url, created_raw)
             except Exception:
                 suffix = ""
-            if miss < 2:
-                stats["waiting"] += 1
-                report["waiting"] += 1
-                report["waiting_rows"].append({"url": url, "reason": "Not found in web search yet."})
-                raw.append((row_no, cols["note"], "%s Not found in web search yet (miss %d) — will re-check.%s" % (stamp, miss, suffix)))
-                raw.append((row_no, cols["last"], stamp))
-                action = "NOT FOUND (miss %d), no status change" % miss
-            else:
-                stats["non_indexed"] += 1
-                report["non_indexed"] += 1
-                if index_now.lower() != "non-indexed":
-                    ue.append((row_no, cols["index"], "Non-indexed"))
-                    report["non_indexed_rows"].append({"url": url})
-                raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search after repeated checks.%s" % (stamp, suffix)))
-                raw.append((row_no, cols["last"], stamp))
-                action = "NON-INDEXED (miss %d)" % miss
+            stats["non_indexed"] += 1
+            report["non_indexed"] += 1
+            if index_now.lower() != "non-indexed":
+                ue.append((row_no, cols["index"], "Non-indexed"))
+                report["non_indexed_rows"].append({"url": url})
+            raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search. "
+                        "It will be re-checked every 7 days until it is indexed.%s" % (stamp, suffix)))
+            raw.append((row_no, cols["last"], stamp))
+            action = "NON-INDEXED bing=%s ddg=%s" % (bing, ddg)
         else:  # both sources ERROR - nothing is decided, retry on a later run
             stats["error_retry"] += 1
             report["error_retry"] += 1
