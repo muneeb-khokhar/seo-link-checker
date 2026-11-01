@@ -99,11 +99,12 @@ def _bing_target(href):
     return href
 
 
-def bing_search(url):
-    """Search Bing for the exact page URL. Returns FOUND / NOT_FOUND / ERROR."""
+def _bing_query(query, url):
+    """One Bing search for `query`; FOUND when the exact page URL is among
+    the results. Returns FOUND / NOT_FOUND / ERROR."""
     try:
         r = requests.get("https://www.bing.com/search",
-                         params={"q": url}, headers=HEADERS, timeout=TIMEOUT)
+                         params={"q": query}, headers=HEADERS, timeout=TIMEOUT)
     except Exception:
         return ERROR
     if r is None or r.status_code != 200:
@@ -122,6 +123,16 @@ def bing_search(url):
     return NOT_FOUND
 
 
+def bing_search(url):
+    """Way 1: search Bing for the exact page URL."""
+    return _bing_query(url, url)
+
+
+def bing_site_search(url, phrase):
+    """Way 2: site:bare-domain with a quoted phrase."""
+    return _bing_query('site:%s "%s"' % (bare_host(url), phrase), url)
+
+
 def _ddg_target(href):
     """The real result URL behind a DuckDuckGo result link (the uddg=
     parameter of its /l/ redirect), or the href itself when direct."""
@@ -136,12 +147,12 @@ def _ddg_target(href):
     return href
 
 
-def ddg_search(url):
-    """Search the DuckDuckGo HTML page for the exact page URL.
-    Returns FOUND / NOT_FOUND / ERROR."""
+def _ddg_query(query, url):
+    """One DuckDuckGo HTML search for `query`; FOUND when the exact page
+    URL is among the results. Returns FOUND / NOT_FOUND / ERROR."""
     try:
         r = requests.get("https://html.duckduckgo.com/html/",
-                         params={"q": url}, headers=HEADERS, timeout=TIMEOUT)
+                         params={"q": query}, headers=HEADERS, timeout=TIMEOUT)
     except Exception:
         return ERROR
     if r is None or r.status_code != 200:
@@ -161,9 +172,222 @@ def ddg_search(url):
     return NOT_FOUND
 
 
+def ddg_search(url):
+    """Way 1: search the DuckDuckGo HTML page for the exact page URL."""
+    return _ddg_query(url, url)
+
+
+def ddg_site_search(url, phrase):
+    """Way 2: site:bare-domain with a quoted phrase."""
+    return _ddg_query('site:%s "%s"' % (bare_host(url), phrase), url)
+
+
+# --------------------------------------------------------------------------
+# The second way's phrases (site:bare-domain "phrase")
+# --------------------------------------------------------------------------
+def bare_host(url):
+    """Host for a site: query — bare domain: no scheme, no leading www.
+    (a www. prefix would restrict the search to that one subdomain)."""
+    host = urlparse(url or "").netloc.lower().split("@")[-1].split(":")[0]
+    return host[4:] if host.startswith("www.") else host
+
+
+def title_phrase(title):
+    """Quotable phrase from a page <title>: first segment before a '|'
+    separator, quote characters stripped."""
+    t = re.sub(r'["“”]', "", title or "")
+    t = re.sub(r"\s+", " ", t).strip()
+    if " | " in t:
+        t = t.split(" | ")[0].strip()
+    return t[:120] if _phrase_ok(t) else ""
+
+
+def slug_phrase(url):
+    """Quotable phrase from the URL slug itself — on article/guide URLs
+    the slug carries the title words, often plus a unique id."""
+    parts = [p for p in urlparse(url or "").path.split("/") if p]
+    if not parts:
+        return ""
+    seg = re.sub(r"\.[a-z0-9]+$", "", parts[-1], flags=re.I)
+    seg = re.sub(r"[-_]+", " ", unquote(seg))
+    seg = re.sub(r"\s+", " ", seg).strip()
+    if not _phrase_ok(seg):
+        return ""
+    words = seg.split(" ")
+    if len(words) > 10:
+        seg = " ".join(words[:9] + [words[-1]])
+    return seg[:120]
+
+
+def _phrase_ok(phrase):
+    """A phrase is usable when it is long enough to be specific: at
+    least 8 characters, or at least two words totalling 5+."""
+    return len(phrase) >= 8 or (" " in phrase and len(phrase) >= 5)
+
+
+def fetch_title(url):
+    """The page's <title>, or '' when the page cannot be read (blocked,
+    down, ...). Best-effort only: the slug phrase still applies."""
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=12)
+    except Exception:
+        return ""
+    if r is None or r.status_code != 200:
+        return ""
+    try:
+        soup = BeautifulSoup(r.text or "", "html.parser")
+        return soup.title.get_text() if soup.title else ""
+    except Exception:
+        return ""
+
+
+def _second_way(engine_fn, url, phrases, state):
+    """Run one engine's site: phrase searches until the page is found.
+    A clean full pass settles the state as NOT_FOUND (even when way 1
+    errored — the engine demonstrably answered); an error after a clean
+    answer means the net never completed, so the state becomes ERROR
+    and the row is retried on the next run instead of counting a miss."""
+    clean = False
+    for phrase in phrases:
+        r = engine_fn(url, phrase)
+        if r == FOUND:
+            return FOUND
+        if r == NOT_FOUND:
+            clean = True
+        elif r == ERROR and clean:
+            return ERROR
+    return NOT_FOUND if clean else state
+
+
+# --------------------------------------------------------------------------
+# Why a page might not be indexed (explanations for the note — these
+# never change a verdict, they only explain a not-found result)
+# --------------------------------------------------------------------------
+def robots_blocks(url):
+    """True when the site's robots.txt blocks this page for the crawlers
+    that matter (*, Googlebot, Bingbot); False when it does not; None
+    when robots.txt cannot be read (no claim either way). Longest match
+    wins; an Allow beats a Disallow of the same length."""
+    try:
+        r = requests.get("%s://%s/robots.txt" % (urlparse(url).scheme, urlparse(url).netloc),
+                         headers=HEADERS, timeout=10)
+    except Exception:
+        return None
+    if r is None or r.status_code != 200:
+        return None
+    path = urlparse(url).path or "/"
+    groups, current = [], None
+    for raw_line in (r.text or "").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        field, value = line.split(":", 1)
+        field, value = field.strip().lower(), value.strip()
+        if field == "user-agent":
+            if current is None or current["rules"]:
+                current = {"agents": [], "rules": []}
+                groups.append(current)
+            current["agents"].append(value.lower())
+        elif field in ("disallow", "allow") and current is not None:
+            current["rules"].append((field == "allow", value))
+    best = None
+    for g in groups:
+        if not any(a in ("*", "googlebot", "bingbot") for a in g["agents"]):
+            continue
+        for allow, rule_path in g["rules"]:
+            if not rule_path or not path.startswith(rule_path):
+                continue
+            if best is None or len(rule_path) > best[0] or (len(rule_path) == best[0] and allow):
+                best = (len(rule_path), allow)
+    return bool(best) and not best[1]
+
+
+def _xml_unescape(text):
+    return (text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", '"').replace("&apos;", "'"))
+
+
+def _sitemap_locs(text):
+    return [m.strip() for m in re.findall(r"<loc>\s*([^<]+?)\s*</loc>", text or "")]
+
+
+def sitemap_state(url):
+    """LISTED / NOT_LISTED / UNKNOWN — whether the page appears in the
+    site's sitemap.xml, following a sitemap index one level (at most 4
+    child files). A sitemap lists the pages a site asks search engines
+    to crawl; being listed is NOT proof of indexing, and not being
+    listed is a common reason a page never gets indexed. UNKNOWN
+    whenever the sitemap cannot be read completely."""
+    p = urlparse(url)
+    try:
+        r = requests.get("%s://%s/sitemap.xml" % (p.scheme, p.netloc),
+                         headers=HEADERS, timeout=12)
+    except Exception:
+        return "UNKNOWN"
+    if r is None or r.status_code != 200 or not r.text:
+        return "UNKNOWN"
+    want = normalize_url(url)
+
+    def listed(text):
+        return any(normalize_url(_xml_unescape(loc)) == want for loc in _sitemap_locs(text))
+
+    if "<sitemapindex" not in r.text:
+        return "LISTED" if listed(r.text) else "NOT_LISTED"
+    children = _sitemap_locs(r.text)
+    if not children or len(children) > 4:
+        return "UNKNOWN"
+    complete = True
+    for child in children:
+        try:
+            cr = requests.get(child, headers=HEADERS, timeout=12)
+        except Exception:
+            complete = False
+            continue
+        if cr is None or cr.status_code != 200:
+            complete = False
+            continue
+        if listed(cr.text or ""):
+            return "LISTED"
+    return "NOT_LISTED" if complete else "UNKNOWN"
+
+
+def page_explainer(url):
+    """Explanation suffix for a not-found note. Best-effort only; ''
+    when nothing can be established."""
+    out = ""
+    if robots_blocks(url):
+        out += " The site robots.txt blocks this page from crawlers, which can prevent indexing."
+    sm = sitemap_state(url)
+    if sm == "LISTED":
+        out += " The page is listed in the site sitemap."
+    elif sm == "NOT_LISTED":
+        out += " The page is not listed in the site sitemap, which can prevent indexing."
+    return out
+
+
 def search_evidence(url):
-    """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises."""
-    return bing_search(url), ddg_search(url)
+    """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises.
+    Two ways per engine: the exact URL as the query first; only when
+    that does not find the page, site:bare-domain with a quoted phrase
+    (the page title when it can be read, else the URL slug), still
+    matching the exact URL among the results."""
+    bing = bing_search(url)
+    ddg = ddg_search(url)
+    if bing == FOUND and ddg == FOUND:
+        return bing, ddg
+    phrases = []
+    tp = title_phrase(fetch_title(url))
+    if tp:
+        phrases.append(tp)
+    sp = slug_phrase(url)
+    if sp and sp != tp:
+        phrases.append(sp)
+    if phrases:
+        if bing != FOUND:
+            bing = _second_way(bing_site_search, url, phrases, bing)
+        if ddg != FOUND:
+            ddg = _second_way(ddg_site_search, url, phrases, ddg)
+    return bing, ddg
 
 
 # --------------------------------------------------------------------------
@@ -200,7 +424,7 @@ def ensure_columns(ws, rows, hdr_i, labels, dry_run):
     return cols, width
 
 
-def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence):
+def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence, explainer=page_explainer):
     rows = ws.get_all_values()
     hdr_i = None
     for i, row in enumerate(rows[:15]):
@@ -273,11 +497,15 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         elif missing:
             m = _MISS.search(note_now)
             miss = (int(m.group(1)) if m else 0) + 1
+            try:
+                suffix = explainer(url)
+            except Exception:
+                suffix = ""
             if miss < 2:
                 stats["waiting"] += 1
                 report["waiting"] += 1
                 report["waiting_rows"].append({"url": url, "reason": "Not found in web search yet."})
-                raw.append((row_no, cols["note"], "%s Not found in web search yet (miss %d) — will re-check." % (stamp, miss)))
+                raw.append((row_no, cols["note"], "%s Not found in web search yet (miss %d) — will re-check.%s" % (stamp, miss, suffix)))
                 raw.append((row_no, cols["last"], stamp))
                 action = "NOT FOUND (miss %d), no status change" % miss
             else:
@@ -286,7 +514,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 if index_now.lower() != "non-indexed":
                     ue.append((row_no, cols["index"], "Non-indexed"))
                     report["non_indexed_rows"].append({"url": url})
-                raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search after repeated checks." % stamp))
+                raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search after repeated checks.%s" % (stamp, suffix)))
                 raw.append((row_no, cols["last"], stamp))
                 action = "NON-INDEXED (miss %d)" % miss
         else:  # both sources ERROR - nothing is decided, retry on a later run
