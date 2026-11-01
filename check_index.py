@@ -2,7 +2,8 @@
 """
 SEO Link Checker, phase 2: indexing.
 
-Runs right after the live/404 check (check_links.py calls it), so one daily run does both.
+Runs on its own schedule (daily, 13:00 PKT) as `python check_index.py`;
+phase 1 (check_links.py) runs separately in the morning.
 
 Which rows are looked at
 - Backlinks tab only (decided 2026-11-01: the automated checks run on the
