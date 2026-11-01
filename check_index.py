@@ -2,7 +2,8 @@
 """
 SEO Link Checker, phase 2: indexing.
 
-Runs right after the live/404 check (check_links.py calls it), so one daily run does both.
+Runs on its own schedule (daily, 13:00 PKT) as `python check_index.py`;
+phase 1 (check_links.py) runs separately in the morning.
 
 Which rows are looked at
 - Backlinks tab only (decided 2026-11-01: the automated checks run on the
@@ -11,24 +12,41 @@ Which rows are looked at
 - Indexed rows are never checked again. 404 / not-live rows are skipped (phase 1 already set them).
 
 How the Index status is decided (fully automatic, from web search evidence)
-- The exact page URL is searched on two independent sources: Bing and the
-  DuckDuckGo HTML results page. Each source answers FOUND (the exact URL is
-  in its results), NOT_FOUND (the search worked and the URL is not there) or
-  ERROR (the search could not be run - blocked, timeout, unparsable).
+Every backlink runs on its own dates (owner's flow, 2026-11-01): the
+live check happens within 24 hours of the row being added (phase 1),
+and indexing rounds start 7 days after the row's Date. One round:
+- This script searches two independent sources, Bing and the DuckDuckGo
+  HTML results page, each two ways: the exact URL as the query, then
+  site:bare-domain with a quoted phrase. Each source answers FOUND (the
+  exact URL is in its results), NOT_FOUND (the search worked and the URL
+  is not there) or ERROR (the search could not be run). On NOT_FOUND the
+  script only records its check in the Auto index note - it never sets
+  Non-indexed itself.
+- The browser extension then searches Google and Bing the same two
+  ways, records its own check in the same note, and checks once more on
+  its next hourly cycle. If that second browser check is also not
+  found, the extension sets Non-indexed from the combined record.
 - Both sources FOUND, or one FOUND and the other ERROR
-      -> Index status = Indexed.
+      -> Index status = Indexed. (Found anywhere, by either checker,
+         at any time, marks the row Indexed at once.)
 - One FOUND and the other NOT_FOUND (the sources disagree)
       -> no status change; the row is checked again on the next run.
-- Both NOT_FOUND, first time
-      -> no status change; the row is checked again on the next run.
-- Both NOT_FOUND, second time in a row
-      -> Index status = Non-indexed.
 - Both ERROR
-      -> nothing changes and no date is stamped; the next run tries again.
-A status is only ever written when the evidence supports it - the script
-never guesses.
+      -> nothing changes and no date is stamped; the next run tries
+         again. A note carrying a confirmation in progress is left
+         untouched, so an engine outage does not break the record.
+- A row already Non-indexed is re-checked every 7 days; its fresh
+  script check starts a new round (the extension re-checks in the
+  script's wake), and any find flips it back to Indexed.
+A status is only ever written when the evidence supports it - the
+checkers never guess.
 
-Two columns are used on the Backlinks tab (created automatically if missing):
+This phase runs on its own schedule (daily, 13:00 PKT) via
+`python check_index.py`; phase 1 (check_links.py) runs separately in
+the morning with SKIP_INDEX set.
+
+Two columns are used on the Backlinks tab (this checker never adds
+columns - if one is missing, the tab is skipped and the log says why):
 "Last index check" and "Auto index note". The owner's own Notes column is
 never touched.
 
@@ -56,7 +74,6 @@ NOT_FOUND = "NOT_FOUND"
 ERROR = "ERROR"
 TIMEOUT = 20
 RECHECK_MARKERS = ("will re-check", "will retry")
-_MISS = re.compile(r"\(miss (\d+)\)")
 
 
 # --------------------------------------------------------------------------
@@ -341,6 +358,24 @@ def robots_blocks(url):
     return robots_state(url)[0]
 
 
+def pdf_index_blocked(url):
+    """Whether the hosting site forbids indexing this PDF file: an
+    X-Robots-Tag: noindex header on the file itself, or a robots.txt
+    rule disallowing its path. True = forbidden (no round is run);
+    False = nothing forbids it, so the search round measures the
+    site's behaviour; None = could not be told either way."""
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=20)
+        if r is not None and "noindex" in (r.headers.get("X-Robots-Tag") or "").lower():
+            return True
+    except Exception:
+        pass
+    blocked = robots_blocks(url)
+    if blocked is not None:
+        return blocked
+    return None
+
+
 def _xml_unescape(text):
     return (text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
             .replace("&quot;", '"').replace("&apos;", "'"))
@@ -519,39 +554,44 @@ def search_evidence(url):
 
 
 # --------------------------------------------------------------------------
+# The shared confirmation record (kept in the Auto index note by both
+# checkers). Canonical segments either side can read back:
+#   script:  the note leads with "<date> Not found in web search (Bing,
+#            DuckDuckGo) ..." when the script wrote last, or carries
+#            "Script check (Bing, DuckDuckGo) not found on <date>."
+#   browser: "Browser check (Google, Bing): not found on <d1>[ and <d2>]."
+# Each writer preserves the other side's segment when it rewrites the
+# note, so the record survives whoever wrote last.
+# --------------------------------------------------------------------------
+_SCRIPT_LEAD = re.compile(r"^(\d{4}-\d{2}-\d{2}) Not found in web search \(Bing, DuckDuckGo\)")
+_SCRIPT_STILL = re.compile(r"^(\d{4}-\d{2}-\d{2}) Non-indexed — still not found in web search \(Bing, DuckDuckGo\)")
+_SCRIPT_KEPT = re.compile(r"Script check \(Bing, DuckDuckGo\) not found on (\d{4}-\d{2}-\d{2})")
+_BROWSER_SEG = re.compile(r"Browser check \(Google, Bing\): not found on [0-9]{4}-[0-9]{2}-[0-9]{2}(?: and [0-9]{4}-[0-9]{2}-[0-9]{2})?\.")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def script_date(note):
+    """Date of the script's latest recorded check in the note, or ''."""
+    text = note or ""
+    m = _SCRIPT_LEAD.search(text) or _SCRIPT_STILL.search(text) or _SCRIPT_KEPT.search(text)
+    return m.group(1) if m else ""
+
+
+def browser_segment(note):
+    """The canonical browser segment, verbatim, or ''."""
+    m = _BROWSER_SEG.search(note or "")
+    return m.group(0) if m else ""
+
+
+def browser_dates(note):
+    """The browser check dates recorded in the canonical segment."""
+    seg = browser_segment(note)
+    return _DATE.findall(seg) if seg else []
+
+
+# --------------------------------------------------------------------------
 # Sheet work
 # --------------------------------------------------------------------------
-def ensure_columns(ws, rows, hdr_i, labels, dry_run):
-    header = rows[hdr_i]
-    width = len(header)
-    while width and not clean_header(header[width - 1]):
-        width -= 1
-    cols, new = {}, []
-    for key, label in labels:
-        i = find_col(header, label)
-        if i is None:
-            i = width
-            width += 1
-            new.append((i, label))
-        cols[key] = i
-    if new and not dry_run:
-        if getattr(ws, "col_count", 0) < width:
-            ws.add_cols(width - ws.col_count)
-        write_cells(ws, [(hdr_i + 1, i, label) for i, label in new], "RAW")
-        try:
-            from check_links import col_letter
-
-            for i, _ in new:
-                ws.format("%s%d" % (col_letter(i), hdr_i + 1), {
-                    "backgroundColor": {"red": 0.08, "green": 0.13, "blue": 0.24},
-                    "textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}},
-                    "horizontalAlignment": "CENTER",
-                })
-        except Exception as e:  # cosmetic only
-            print("Note: could not style the new header cells (%s)." % e)
-    return cols, width
-
-
 def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence, explainer=page_explainer):
     rows = ws.get_all_values()
     hdr_i = None
@@ -570,7 +610,20 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         "index": find_col(rows[hdr_i], "Index status"),
         "date": find_col(rows[hdr_i], "Date"),
     }
-    cols, width = ensure_columns(ws, rows, hdr_i, [("last", "Last index check"), ("note", "Auto index note")], dry_run)
+    t_col = find_col(rows[hdr_i], "Type")
+    cn_col = find_col(rows[hdr_i], "Auto check note")
+    tgt_col = find_col(rows[hdr_i], "Target page")
+    last_i = find_col(rows[hdr_i], "Last index check")
+    note_i = find_col(rows[hdr_i], "Auto index note")
+    if last_i is None or note_i is None:
+        # The sheet's layout belongs to its owner: this checker writes only
+        # inside its own existing columns and NEVER adds columns or changes
+        # the layout. A missing column means the tab is skipped, loudly.
+        missing = [label for label, i in (("Last index check", last_i), ("Auto index note", note_i)) if i is None]
+        print("[%s] column(s) not found: %s - tab skipped, nothing written." % (cfg["tab"], ", ".join(missing)))
+        return None
+    cols = {"last": last_i, "note": note_i}
+    width = max([len(r) for r in rows] + [0])
     cols.update(base)
 
     ue, raw = [], []  # (row_number, col_index, value)
@@ -593,10 +646,52 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         if not eligible or index_now.lower() == "indexed":
             continue  # Indexed rows are never checked again; others are phase 1's job
 
+        row_type = row[t_col].strip().lower() if t_col is not None else ""
+        if row_type == "social bookmarking":
+            stats["skipped_type"] += 1
+            continue  # live check only - indexing is off for bookmarks (owner's rule)
+        if row_type == "forum":
+            stats["skipped_type"] += 1
+            continue  # a forum row's index status follows its comment link, not search
+        if row_type == "community":
+            tgt = row[tgt_col].strip() if tgt_col is not None else ""
+            # A community comment row carries the comment TEXT in the
+            # Target cell (not a URL) - its index status follows the
+            # comment evidence, never search.
+            if (tgt and not tgt.lower().startswith(("http://", "https://"))) or \
+               (cn_col is not None and "comment link found" in row[cn_col].lower()):
+                stats["skipped_type"] += 1
+                continue
+
         last = parse_date(row[cols["last"]])
         daily = any(m in note_now.lower() for m in RECHECK_MARKERS)
         if not force and not daily and last and (today - last).days < recheck_days:
             stats["not_due"] += 1
+            continue
+        if not force and not last and not script_date(note_now) and not browser_segment(note_now):
+            # Indexing rounds start 7 days after the row's own Date
+            # (owner's flow). A row already inside a round has a check
+            # date or a recorded segment and is never held by this gate.
+            created_ymd = parse_sheet_date(row[cols["date"]]) if cols.get("date") is not None else ""
+            created = None
+            if created_ymd:
+                try:
+                    created = date(int(created_ymd[:4]), int(created_ymd[4:6]), int(created_ymd[6:8]))
+                except ValueError:
+                    created = None
+            if created and (today - created).days < 7:
+                stats["not_due"] += 1
+                continue
+
+        if url.lower().split("?")[0].split("#")[0].endswith(".pdf") and pdf_index_blocked(url):
+            # The site itself forbids indexing this file: no round and
+            # no status - just the record, re-evaluated on the weekly
+            # pass in case the site's rules change.
+            stats["skipped_type"] += 1
+            if "does not allow indexing" not in note_now:
+                raw.append((row_no, cols["note"], "%s Index check skipped: the site does not "
+                            "allow indexing of this file." % stamp))
+                raw.append((row_no, cols["last"], stamp))
             continue
 
         bing, ddg = checker(url)
@@ -624,33 +719,46 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             raw.append((row_no, cols["last"], stamp))
             action = "INDEXED bing=%s ddg=%s" % (bing, ddg)
         elif missing:
-            m = _MISS.search(note_now)
-            miss = (int(m.group(1)) if m else 0) + 1
             created_raw = row[cols["date"]].strip() if cols.get("date") is not None else ""
             try:
                 suffix = explainer(url, created_raw)
             except Exception:
                 suffix = ""
-            if miss < 2:
-                stats["waiting"] += 1
-                report["waiting"] += 1
-                report["waiting_rows"].append({"url": url, "reason": "Not found in web search yet."})
-                raw.append((row_no, cols["note"], "%s Not found in web search yet (miss %d) — will re-check.%s" % (stamp, miss, suffix)))
-                raw.append((row_no, cols["last"], stamp))
-                action = "NOT FOUND (miss %d), no status change" % miss
-            else:
+            bseg = browser_segment(note_now)
+            bseg_txt = (" " + bseg) if bseg else ""
+            if index_now.lower() == "non-indexed":
+                # Already decided: a fresh not-found refreshes the
+                # record, restarts the 7-day rhythm, and starts a new
+                # round — the extension re-checks in the script's wake.
                 stats["non_indexed"] += 1
                 report["non_indexed"] += 1
-                if index_now.lower() != "non-indexed":
-                    ue.append((row_no, cols["index"], "Non-indexed"))
-                    report["non_indexed_rows"].append({"url": url})
-                raw.append((row_no, cols["note"], "%s Non-indexed — not found in web search after repeated checks.%s" % (stamp, suffix)))
+                raw.append((row_no, cols["note"], "%s Non-indexed — still not found in web search "
+                            "(Bing, DuckDuckGo). It will be re-checked every 7 days until it is indexed.%s%s"
+                            % (stamp, bseg_txt, suffix)))
                 raw.append((row_no, cols["last"], stamp))
-                action = "NON-INDEXED (miss %d)" % miss
+                action = "STILL NON-INDEXED bing=%s ddg=%s" % (bing, ddg)
+            else:
+                # The script records its check and waits: the browser
+                # extension (Google + Bing) checks next, twice, and is
+                # the one that sets Non-indexed from the full record.
+                stats["waiting"] += 1
+                report["waiting"] += 1
+                report["waiting_rows"].append({
+                    "url": url,
+                    "reason": "Not found by the script check; browser (Google) confirmation in progress.",
+                })
+                raw.append((row_no, cols["note"], "%s Not found in web search (Bing, DuckDuckGo) — "
+                            "waiting for the browser (Google) check; will re-check.%s%s"
+                            % (stamp, bseg_txt, suffix)))
+                raw.append((row_no, cols["last"], stamp))
+                action = "NOT FOUND — recorded, browser check next bing=%s ddg=%s" % (bing, ddg)
         else:  # both sources ERROR - nothing is decided, retry on a later run
             stats["error_retry"] += 1
             report["error_retry"] += 1
-            raw.append((row_no, cols["note"], "%s Index check could not run — will retry." % stamp))
+            if not script_date(note_now) and not browser_segment(note_now):
+                raw.append((row_no, cols["note"], "%s Index check could not run — will retry." % stamp))
+            # With a confirmation record in the note it is left exactly
+            # as it was: an engine outage must not break the record.
             action = "ERROR bing=%s ddg=%s, untouched" % (bing, ddg)
         print("row %d | %s | %s" % (row_no, url[:70], action))
 
@@ -689,3 +797,44 @@ def run_all(spreadsheet, info, today, force=False, dry_run=False):
     except Exception as e:
         print("Report step failed (the check itself is complete): %s: %s" % (type(e).__name__, e))
     return results
+
+
+# --------------------------------------------------------------------------
+# Standalone entry point (the 13:00 PKT indexing workflow runs this file
+# directly; check_links.py no longer chains into phase 2 there)
+# --------------------------------------------------------------------------
+def _open_spreadsheet():
+    import json
+    import os
+
+    import gspread
+
+    for name in ("GOOGLE_SERVICE_ACCOUNT_JSON", "SHEET_ID"):
+        if not os.environ.get(name):
+            raise SystemExit("Missing secret/environment variable: %s" % name)
+    info = json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"])
+    gc = gspread.service_account_from_dict(info)
+    return gc.open_by_key(os.environ["SHEET_ID"]), info
+
+
+def main():
+    import argparse
+    import os
+    from datetime import datetime, timezone
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--force", action="store_true", help="check every row now, ignore the 7-day rule")
+    ap.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
+    args = ap.parse_args()
+    force = args.force or os.environ.get("FORCE", "").lower() in ("true", "1", "yes")
+    dry_run = args.dry_run or os.environ.get("DRY_RUN", "").lower() in ("true", "1", "yes")
+    today = datetime.now(timezone.utc).date()
+    spreadsheet, info = _open_spreadsheet()
+    run_all(spreadsheet, info, today, force=force, dry_run=dry_run)
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main())
