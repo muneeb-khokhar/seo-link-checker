@@ -97,6 +97,46 @@ def host_of(url):
     return host[4:] if host.startswith("www.") else host
 
 
+_REDIRECT_PARAMS = ("url", "u", "target", "redirect", "redirect_url", "to",
+                    "dest", "destination", "out", "external")
+_MD_LINK = re.compile(r"\]\(\s*(https?://[^\s)]+)", re.IGNORECASE)
+
+
+def unwrap_redirect(url, base_host):
+    """Resolve a same-origin redirect wrapper to the URL it lands on.
+
+    Some sites (pads, wikis) route their own outbound links through a
+    wrapper on their own host, e.g. https://pad.example/redirect?url=
+    https%3A%2F%2Ftarget.example%2F - the href then points at the pad's
+    host, and a plain host comparison misses a link that really lands
+    on the target. Only a wrapper on the SAME host as the page itself
+    is unwrapped, and only when one of the usual redirect parameters
+    carries an absolute http(s) URL; cross-host URLs that merely carry
+    the target as data (share buttons) are left untouched.
+    """
+    try:
+        p = urlparse(url or "")
+    except Exception:
+        return url
+    if not base_host or host_of(url) != base_host or not p.query:
+        return url
+    for part in p.query.split("&"):
+        name, _, value = part.partition("=")
+        if name.strip().lower() not in _REDIRECT_PARAMS or not value:
+            continue
+        v = value
+        for _ in range(2):
+            if v.lower().startswith(("http://", "https://")):
+                return v
+            try:
+                v = unquote(v)
+            except Exception:
+                break
+        if v.lower().startswith(("http://", "https://")):
+            return v
+    return url
+
+
 def target_host(target):
     t = (target or "").strip()
     if t and "://" not in t:
@@ -170,13 +210,22 @@ def find_target_link(html, base_url, t_host):
     Returns (found, nofollow).
     """
     text = _SCRIPT_STYLE.sub(" ", _COMMENT.sub(" ", html or ""))
+    base_host = host_of(base_url)
     for m in _A_TAG.finditer(text):
         tag = m.group(0)
         href = _attr(tag, _HREF)
         if not href:
             continue
-        if host_of(urljoin(base_url, href.strip())) == t_host:
+        if host_of(unwrap_redirect(urljoin(base_url, href.strip()), base_host)) == t_host:
             return True, "nofollow" in _attr(tag, _REL).lower()
+    # Pad/wiki pages (HedgeDoc and friends) serve their raw Markdown in
+    # the static HTML; the browser renders [text](url) into the real
+    # anchor, so a Markdown link to the target in the page source is the
+    # link. (Verified live 2026-11-03 on two pad rows the browser had
+    # already confirmed.)
+    for m in _MD_LINK.finditer(text):
+        if host_of(m.group(1)) == t_host:
+            return True, False
     return False, False
 
 
@@ -215,7 +264,7 @@ def analyse_html(html, final_url, target, via_browser=False):
 
     soup = BeautifulSoup(html, "html.parser")
     for a in soup.find_all("a", href=True):
-        absolute = urljoin(final_url, a["href"].strip())
+        absolute = unwrap_redirect(urljoin(final_url, a["href"].strip()), host_of(final_url))
         if host_of(absolute) == t_host:
             rel = a.get("rel") or []
             rel = " ".join(rel) if isinstance(rel, list) else str(rel)
