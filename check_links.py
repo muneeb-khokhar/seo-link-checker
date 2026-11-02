@@ -6,7 +6,10 @@ Reads the "Backlinks" tab of the SEO Report Workbook, checks every link that is
 due (never checked, or last checked 7 or more days ago) and writes the result back.
 
 Rules
-- Page opens (HTTP 2xx) AND has a clickable link to the target site  -> Link status = Live
+- Page opens (HTTP 2xx) AND has a clickable link to the target page -> Link status = Live
+  itself - the same page the sheet names, not just the same site. A
+  link to a different page of the target's site does not count; when a
+  page carries such a link, the note says where its link really goes.
 - HTTP 404 or 410                                                    -> Link status = 404
                                                                         Index status = Non-indexed
 - 404 link that is Live again and Index status is Non-indexed         -> Index status = Pending
@@ -151,6 +154,68 @@ def target_host(target):
     return host_of(t)
 
 
+def _url_path(url):
+    """The path a URL names, for page comparison: an empty path counts
+    as '/', and one trailing slash is folded ('/x/' == '/x'). Case is
+    kept - paths are case-sensitive. The query string and the fragment
+    play no part: platforms append ?ref= / utm parameters to the
+    correct page's links, and that is still a link to the page."""
+    try:
+        p = urlparse((url or "").strip())
+    except Exception:
+        return ""
+    path = p.path or "/"
+    if len(path) > 1 and path.endswith("/"):
+        path = path[:-1]
+    return path
+
+
+def target_parts(target):
+    """(host, path) of the sheet's Target page, or None when the target
+    cannot be read as a URL or a bare host. A bare host (no scheme)
+    names the site's home page."""
+    t = (target or "").strip()
+    if not t:
+        return None
+    if "://" not in t:
+        t = "https://" + t
+    host = host_of(t)
+    if not host:
+        return None
+    return host, _url_path(t)
+
+
+def _is_target_link(absolute_url, want):
+    """Whether an absolute URL IS the target page itself: the same host
+    and the same path (the comparison target_parts defines). A link to
+    a different page of the same site is not the backlink."""
+    if not want:
+        return False
+    return host_of(absolute_url) == want[0] and _url_path(absolute_url) == want[1]
+
+
+def _mismatch_url(absolute_url, want):
+    """The URL itself when it links to the target's domain but to a
+    DIFFERENT page (same host, different path) - the example a
+    not-found note names - and None otherwise."""
+    if not want:
+        return None
+    if host_of(absolute_url) == want[0] and _url_path(absolute_url) != want[1]:
+        return absolute_url
+    return None
+
+
+def mismatch_sentence(found_url, target):
+    """What a not-found note adds when the page links to the target's
+    domain but to a different page: both addresses are named, so the
+    fix (the link on the page, or the target page in the sheet) is
+    obvious. The same wording the browser extension writes."""
+    return ("The page does link to your site, but to a different page: %s. "
+            "The target page in the sheet is %s. Fix the link on the page, "
+            "or fix the target page in the sheet."
+            % (found_url, (target or "").strip()))
+
+
 # --------------------------------------------------------------------------
 # Checking one link
 # --------------------------------------------------------------------------
@@ -208,8 +273,11 @@ def _attr(tag, pattern):
     return next((g for g in m.groups() if g is not None), "")
 
 
-def find_target_link(html, base_url, t_host):
-    """Raw-HTML fallback search for a real <a href> pointing at t_host.
+def find_target_link(html, base_url, want):
+    """Raw-HTML fallback search for a real <a href> pointing at the
+    target page itself (want = target_parts of the sheet's target:
+    same host AND same path - a link to a different page of the same
+    site does not count).
 
     BeautifulSoup misses anchors in badly malformed markup; this scans the raw
     page instead. HTML comments and script/style blocks are stripped first, so
@@ -223,15 +291,15 @@ def find_target_link(html, base_url, t_host):
         href = _attr(tag, _HREF)
         if not href:
             continue
-        if host_of(unwrap_redirect(urljoin(base_url, href.strip()), base_host)) == t_host:
+        if _is_target_link(unwrap_redirect(urljoin(base_url, href.strip()), base_host), want):
             return True, "nofollow" in _attr(tag, _REL).lower()
     # Pad/wiki pages (HedgeDoc and friends) serve their raw Markdown in
     # the static HTML; the browser renders [text](url) into the real
-    # anchor, so a Markdown link to the target in the page source is the
-    # link. (Verified live 2026-11-03 on two pad rows the browser had
-    # already confirmed.)
+    # anchor, so a Markdown link to the target page in the page source
+    # is the link. (Verified live 2026-11-03 on two pad rows the
+    # browser had already confirmed.)
     for m in _MD_LINK.finditer(text):
-        if host_of(m.group(1)) == t_host:
+        if _is_target_link(m.group(1), want):
             return True, False
     return False, False
 
@@ -258,29 +326,68 @@ def page_meta(html):
 
 
 def analyse_html(html, final_url, target, via_browser=False):
-    """Look for a clickable link to the target site in this HTML.
+    """Look for a clickable link to the target page itself in this HTML.
 
-    Returns a 'live' verdict dict (with title / noindex / canonical facts
-    attached for the log), or None when no link can be confirmed.
+    A link counts only when it points at the target page - same host
+    and same path; a link to a different page of the same site is not
+    the backlink. Returns a 'live' verdict dict (with title / noindex
+    / canonical facts attached for the log), or None when no such link
+    can be confirmed.
     """
     meta = page_meta(html)
-    t_host = target_host(target)
-    if not t_host:
+    want = target_parts(target)
+    if not want:
         return dict({"result": "live", "note": "Page opens. No target page is set, so the link itself was not checked."}, **meta)
     suffix = " (checked in a real browser)" if via_browser else ""
 
     soup = BeautifulSoup(html, "html.parser")
     for a in soup.find_all("a", href=True):
         absolute = unwrap_redirect(urljoin(final_url, a["href"].strip()), host_of(final_url))
-        if host_of(absolute) == t_host:
+        if _is_target_link(absolute, want):
             rel = a.get("rel") or []
             rel = " ".join(rel) if isinstance(rel, list) else str(rel)
             note = "Link found" + (" (nofollow)" if "nofollow" in rel.lower() else "") + suffix + "."
             return dict({"result": "live", "note": note}, **meta)
 
-    found, nofollow = find_target_link(html, final_url, t_host)
+    found, nofollow = find_target_link(html, final_url, want)
     if found:
         return dict({"result": "live", "note": "Link found" + (" (nofollow)" if nofollow else "") + suffix + "."}, **meta)
+    return None
+
+
+def find_mismatch_link(html, base_url, target):
+    """The first link on a page that points at the target's domain but
+    to a DIFFERENT page than the sheet's target - the example a
+    not-found note names, so the owner can see where the page's link
+    really goes. The page is read the same ways analyse_html reads it
+    (anchors, raw-HTML anchors, Markdown links in the source), with
+    redirect wrappers unwrapped. None when the page carries no such
+    link."""
+    want = target_parts(target)
+    if not want:
+        return None
+    base_host = host_of(base_url)
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")
+    except Exception:
+        soup = None
+    if soup is not None:
+        for a in soup.find_all("a", href=True):
+            m = _mismatch_url(unwrap_redirect(urljoin(base_url, a["href"].strip()), base_host), want)
+            if m:
+                return m
+    text = _SCRIPT_STYLE.sub(" ", _COMMENT.sub(" ", html or ""))
+    for tag in _A_TAG.finditer(text):
+        href = _attr(tag.group(0), _HREF)
+        if not href:
+            continue
+        m = _mismatch_url(unwrap_redirect(urljoin(base_url, href.strip()), base_host), want)
+        if m:
+            return m
+    for md in _MD_LINK.finditer(text):
+        m = _mismatch_url(md.group(1), want)
+        if m:
+            return m
     return None
 
 
@@ -415,9 +522,12 @@ def forum_scan(html, base_url, target):
     inside a comment / reply area, whether a target link appears
     anywhere on the page at all, and whether the comment link (or the
     first target link) is nofollow. This proves the link is in the
-    comments area; it cannot prove which comment author wrote it."""
-    t_host = target_host(target)
-    if not t_host:
+    comments area; it cannot prove which comment author wrote it.
+    As everywhere else, a link counts only when it points at the
+    target page itself (same host and same path) - a link to a
+    different page of the same site is not the backlink."""
+    want = target_parts(target)
+    if not want:
         return False, False, False
     try:
         soup = BeautifulSoup(html or "", "html.parser")
@@ -428,7 +538,7 @@ def forum_scan(html, base_url, target):
     link_found = False
     plain_nofollow = False
     for a in soup.find_all("a", href=True):
-        if host_of(urljoin(base_url, a["href"].strip())) != t_host:
+        if not _is_target_link(urljoin(base_url, a["href"].strip()), want):
             continue
         rel = a.get("rel") or []
         rel = " ".join(rel) if isinstance(rel, list) else str(rel)
@@ -601,11 +711,14 @@ def browser_verdict(url, target, forum=False, community=False):
             return verdict
         # The browser saw the fully rendered page and there is no target
         # link on it at all - that settles the script side; the row stays
-        # manual (never 404) for a closer look.
+        # manual (never 404) for a closer look. If the page does link to
+        # the site but to a different page, the note says so.
+        mismatch = find_mismatch_link(html, final, target)
+        extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
         return {
             "result": "manual",
-            "note": "Page is live, but your comment link was not found. Manual check: "
-                    "it will be retried automatically.",
+            "note": "Page is live, but your comment link was not found.%s Manual check: "
+                    "it will be retried automatically." % extra,
         }
     if community:
         # A community link can sit in the owner's own post (a normal link)
@@ -629,9 +742,14 @@ def reader_verdict(url, target, forum=False):
     treated as a verdict about the page. A reader page is flat text - it
     has no comment structure - so for a Forum row it can never confirm
     the comment link; the row stays manual for the browser extension.
+
+    A link in the text counts only when it names the target page itself
+    (same host and same path). When the text links to the target's
+    domain but to a different page, the note names that page instead of
+    leaving the owner to guess where the link really goes.
     """
-    t_host = target_host(target)
-    if not t_host:
+    want = target_parts(target)
+    if not want:
         return None
     try:
         r = requests.get("https://r.jina.ai/" + url, headers=HEADERS, timeout=30)
@@ -639,8 +757,10 @@ def reader_verdict(url, target, forum=False):
         return None
     if r is None or r.status_code != 200:
         return None
+    mismatch = None
     for m in _MD_URL.finditer(r.text or ""):
-        if host_of(m.group(0).rstrip(".,;:")) == t_host:
+        u = m.group(0).rstrip(".,;:")
+        if _is_target_link(u, want):
             if forum:
                 return {
                     "result": "manual",
@@ -649,16 +769,22 @@ def reader_verdict(url, target, forum=False):
                             "is inside your comment. It will be retried automatically.",
                 }
             return {"result": "live", "note": "Link found (confirmed in a plain-text copy of the page)."}
+        if mismatch is None:
+            mismatch = _mismatch_url(u, want)
     if forum:
         return {
             "result": "manual",
             "note": "Manual check: a plain-text copy of the page was read, but your "
                     "comment link was not found in it. It will be retried automatically.",
         }
+    note = ("Manual check: a plain-text copy of the page was read, but your link was "
+            "not found in it.")
+    if mismatch:
+        note += " " + mismatch_sentence(mismatch, target)
+    note += " It will be retried automatically."
     return {
         "result": "manual",
-        "note": "Manual check: a plain-text copy of the page was read, but your link was "
-                "not found in it. It will be retried automatically.",
+        "note": note,
     }
 
 
@@ -667,11 +793,15 @@ def pdf_verdict(url, target):
     URL): download it and look for the target link in its link
     annotations and extracted text. Returns a verdict dict, or None
     when the file could not be fetched or read at all - an unreadable
-    PDF is never treated as a verdict about the backlink."""
+    PDF is never treated as a verdict about the backlink.
+
+    A URL found in the file counts only when it names the target page
+    itself (same host and same path); a file that links to the target's
+    domain but to a different page is named in the note."""
     import io
 
-    t_host = target_host(target)
-    if not t_host:
+    want = target_parts(target)
+    if not want:
         return None
     try:
         from pypdf import PdfReader
@@ -708,12 +838,23 @@ def pdf_verdict(url, target):
                     pass
     except Exception:
         return None
-    if t_host in "\n".join(hay).lower():
-        return {"result": "live", "note": "Link found in the PDF file."}
+    mismatch = None
+    for chunk in hay:
+        for m in _URL_IN_TEXT.finditer(chunk or ""):
+            u = m.group(0).rstrip(".,;:")
+            if u.lower().startswith("www."):
+                u = "https://" + u
+            if _is_target_link(u, want):
+                return {"result": "live", "note": "Link found in the PDF file."}
+            if mismatch is None:
+                mismatch = _mismatch_url(u, want)
+    note = "The PDF file was read, but your link was not found in it."
+    if mismatch:
+        note += " " + mismatch_sentence(mismatch, target)
+    note += " Manual check: it will be retried automatically."
     return {
         "result": "manual",
-        "note": "The PDF file was read, but your link was not found in it. Manual check: "
-                "it will be retried automatically.",
+        "note": note,
     }
 
 
@@ -827,10 +968,12 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
             for k, v in page_meta(r.text).items():
                 verdict.setdefault(k, v)
             return verdict
+        mismatch = find_mismatch_link(r.text, r.url, target)
+        extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
         return dict({
             "result": "manual",
-            "note": "Page opens, but your comment link was not found. Manual check: "
-                    "it will be retried automatically.",
+            "note": "Page opens, but your comment link was not found.%s Manual check: "
+                    "it will be retried automatically." % extra,
         }, **page_meta(r.text))
 
     if community:
@@ -860,18 +1003,20 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
 
     meta = page_meta(r.text)
     t_host = target_host(target)
+    mismatch = find_mismatch_link(r.text, r.url, target)
+    extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
     if t_host and t_host in r.text.lower():
         return dict({
             "result": "manual",
             "note": "Page opens and mentions your domain, but there is no clickable link "
                     "to %s on it. The link needs to be added to the page for this "
-                    "backlink to count. It will be retried automatically." % target,
+                    "backlink to count.%s It will be retried automatically." % (target, extra),
         }, **meta)
     return dict({
         "result": "manual",
         "note": "Page opens, but no link to %s was found on it (checked in every "
                 "way). If the post was published, its link is missing and needs "
-                "to be added to the post. It will be retried automatically." % target,
+                "to be added to the post.%s It will be retried automatically." % (target, extra),
     }, **meta)
 
 
