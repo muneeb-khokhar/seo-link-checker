@@ -10,6 +10,13 @@ Rules
 - HTTP 404 or 410                                                    -> Link status = 404
                                                                         Index status = Non-indexed
 - 404 link that is Live again and Index status is Non-indexed         -> Index status = Pending
+- A row that is Live (newly, or kept Live on a re-check) with an empty
+  Index status gets Index status = Pending in the same write, so its
+  index rounds have a status to start from - except Social Bookmarking
+  (indexing is off for that type), a row whose own check already set
+  the Index status (a comment link decides Indexed / Non-indexed
+  itself), and a PDF file the site forbids indexing (the phase 2 gate
+  gives such a file no Index status at all, only its skip note).
 - A page that blocks the plain fetch (401/403/451) or whose link cannot be
   confirmed in the plain HTML is retried once in a real Chromium browser
   (Playwright), and after that once through a public reader service. If no
@@ -1127,8 +1134,26 @@ def save_report_phase(key, payload):
 # --------------------------------------------------------------------------
 # Main logic
 # --------------------------------------------------------------------------
+def pdf_gate_blocks(url):
+    """Whether the phase 2 indexing gate forbids indexing this PDF file
+    (check_index.pdf_index_blocked: an X-Robots-Tag: noindex header on
+    the file, or a robots.txt rule disallowing its path). Imported
+    lazily - check_index imports helpers from this module, so a
+    top-level import would be circular. Only a definite True blocks:
+    a gate that cannot be consulted, or cannot decide, never suppresses
+    a Pending write - phase 2 re-evaluates the gate itself before any
+    index round runs."""
+    try:
+        from check_index import pdf_index_blocked
+
+        return pdf_index_blocked(url) is True
+    except Exception:
+        return False
+
+
 def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300, checker=check_link, pause=1.5,
-        metrics_fetcher=None):
+        metrics_fetcher=None, index_gate=None):
+    gate = index_gate if index_gate is not None else pdf_gate_blocks
     rows = ws.get_all_values()
     hdr_i = find_header_row(rows)
     if hdr_i is None:
@@ -1270,6 +1295,20 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                                       % today.isoformat()))
                 if cols.get("idx_checked") is not None:
                     status_cells.append((row_no, cols["idx_checked"], today.isoformat()))
+            if not index_now and row_type != "social bookmarking" \
+                    and not result.get("comment") and not result.get("comment_found"):
+                # Owner's rule (2026-11-03): Live and Index Pending are
+                # written together - a row that is Live (newly, or kept
+                # Live by this re-check) with an empty Index status
+                # starts its index rounds from Pending in this same
+                # update. An Index verdict set by this same check above
+                # (a comment link's Indexed / Non-indexed) always wins,
+                # and a PDF file the site forbids indexing (the phase 2
+                # gate) gets no Index status at all - the gate records
+                # only its skip note.
+                is_pdf = url.lower().split("?")[0].split("#")[0].endswith(".pdf")
+                if not (is_pdf and gate(url)):
+                    status_cells.append((row_no, cols["index"], "Pending"))
         elif kind == "gone":
             if status_now != "404":
                 status_cells.append((row_no, cols["status"], "404"))

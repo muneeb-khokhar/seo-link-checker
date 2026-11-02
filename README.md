@@ -13,11 +13,12 @@ The script tries to open the page in this order — if the first method fails, i
 
 | Page result | Link status | Index status | In the note column |
 |---|---|---|---|
-| Page opened by any method and your site's link is present | Live | (if it came back from 404 and was Non-indexed, then Pending) | "Link found." (if confirmed by the browser: "checked in a real browser"; if by the reader service: "confirmed through a reader service") |
+| Page opened by any method and your site's link is present | Live | Pending if the Index cell was empty (a link that came back from 404 and was Non-indexed also returns to Pending) | "Link found." (if confirmed by the browser: "checked in a real browser"; if by the reader service: "confirmed through a reader service") |
 | Page returned 404 or 410 | 404 | Non-indexed | "Page returned 404." |
 | Every method failed — the page could not be confirmed | unchanged | unchanged | "Manual check: ..." (with the reason) |
 | Timeout, or the site is down (5xx) | unchanged | unchanged | "Will try again tomorrow" |
 
+- **Live and Pending together:** whenever a row is Live — newly, or kept Live on a re-check — and its Index status cell is still empty, the same write sets Index status to **Pending**, so the index rounds have a status to start from. This never applies to Social Bookmarking rows (indexing is off for them), never replaces a verdict the same check already set (a comment link decides Indexed / Non-indexed itself), and never applies to a PDF file the site forbids indexing — phase 2's gate gives such a file no Index status at all, only its skip note.
 - **Daily retry:** a row whose last result stayed unconfirmed (its note says "Manual check" or "Check by hand") is checked again in **every daily run** until Live or 404 is confirmed. Confirmed rows are re-checked every 7 days.
 - Rows marked `Rejected` are skipped. A row with an empty URL is skipped.
 - The columns used must already exist in the sheet — the script never changes the layout and never creates a column: **Link status**, **Last checked**, **Auto check note**. If a required column is missing, that tab is skipped and the reason is written in the log. Your own **Notes** column is never read and never written by the script.
