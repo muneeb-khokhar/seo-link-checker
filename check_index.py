@@ -510,21 +510,21 @@ def page_explainer(url, created_raw=""):
     out = ""
     blocked, entries = robots_state(url)
     if blocked:
-        out += " The site robots.txt blocks this page from crawlers, which can prevent indexing."
+        out += " The site's rules file (robots.txt) tells search engines not to visit this page, which can stop it from being indexed."
     elif blocked is None:
-        out += " The site robots.txt could not be read."
+        out += " The site's rules file (robots.txt) could not be read."
     sm = sitemap_state(url, entries, created_raw)
     if sm == "LISTED":
-        out += " The page is listed in the site sitemap."
+        out += " The page is listed in the site's sitemap."
     elif sm == "NOT_LISTED":
-        out += " The page is not listed in the site sitemap, which can prevent indexing."
+        out += " The page is not listed in the site's sitemap, which can stop it from being indexed."
     elif sm == "PARTIAL":
         if parse_sheet_date(created_raw):
-            out += " The page was not found in the site sitemap files around its creation date."
+            out += " The page was not found in the sitemap files from around the date the page was added."
         else:
-            out += " The page was not found in the most recent site sitemap files."
+            out += " The page was not found in the newest sitemap files."
     else:
-        out += " The site sitemap could not be read, so its listing could not be confirmed."
+        out += " The site's sitemap could not be read, so this could not be checked."
     return out
 
 
@@ -704,8 +704,8 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             stats["conflict"] += 1
             report["conflict"] += 1
             report["waiting"] += 1
-            report["waiting_rows"].append({"url": url, "reason": "Search sources disagreed."})
-            raw.append((row_no, cols["note"], "%s Index check: conflicting search results — will re-check." % stamp))
+            report["waiting_rows"].append({"url": url, "reason": "The two searches gave different answers."})
+            raw.append((row_no, cols["note"], "%s Index check: the two searches gave different answers, so nothing was changed — will re-check." % stamp))
             ue.append((row_no, cols["last"], stamp))
             action = "CONFLICT bing=%s ddg=%s, no status change" % (bing, ddg)
         elif found:
@@ -714,8 +714,8 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             report["indexed"] += 1
             report["indexed_rows"].append({"url": url})
             ue.append((row_no, cols["index"], "Indexed"))
-            raw.append((row_no, cols["note"], "%s Indexed — confirmed in web search (%s)."
-                        % (stamp, "2 sources" if n == 2 else "1 source; other source unavailable")))
+            raw.append((row_no, cols["note"], "%s Indexed — the page was found in web search (%s)."
+                        % (stamp, "both searches found it" if n == 2 else "one search found it; the other search could not be checked")))
             ue.append((row_no, cols["last"], stamp))
             action = "INDEXED bing=%s ddg=%s" % (bing, ddg)
         elif missing:
@@ -745,10 +745,10 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 report["waiting"] += 1
                 report["waiting_rows"].append({
                     "url": url,
-                    "reason": "Not found by the script check; browser (Google) confirmation in progress.",
+                    "reason": "Not found by the script check; the Google check in your browser is still to come.",
                 })
                 raw.append((row_no, cols["note"], "%s Not found in web search (Bing, DuckDuckGo) — "
-                            "waiting for the browser (Google) check; will re-check.%s%s"
+                            "the Google check in your browser is still to come; will re-check.%s%s"
                             % (stamp, bseg_txt, suffix)))
                 ue.append((row_no, cols["last"], stamp))
                 action = "NOT FOUND — recorded, browser check next bing=%s ddg=%s" % (bing, ddg)
@@ -756,7 +756,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             stats["error_retry"] += 1
             report["error_retry"] += 1
             if not script_date(note_now) and not browser_segment(note_now):
-                raw.append((row_no, cols["note"], "%s Index check could not run — will retry." % stamp))
+                raw.append((row_no, cols["note"], "%s Index check could not be done: the searches gave no answer — will retry." % stamp))
             # With a confirmation record in the note it is left exactly
             # as it was: an engine outage must not break the record.
             action = "ERROR bing=%s ddg=%s, untouched" % (bing, ddg)

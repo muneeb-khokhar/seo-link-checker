@@ -578,7 +578,7 @@ def forum_verdict_from_html(html, final_url, target, via_browser=False):
     if seen:
         return dict({
             "result": "manual",
-            "note": "Page is live, but your comment link was not found - the link on this "
+            "note": "Page is live, but your comment link was not found: the link on this "
                     "page is not inside a comment. Manual check: it will be retried "
                     "automatically.",
         }, **meta)
@@ -592,7 +592,7 @@ def browser_verdict(url, target, forum=False, community=False):
     if status is None or status == -1:
         return None
     if status in (404, 410):
-        return {"result": "gone", "note": "Page returned %d (checked in a real browser)." % status}
+        return {"result": "gone", "note": "The page is gone (%d) (checked in a real browser)." % status}
     if status in BLOCKED_CODES or status == 429 or status >= 500 or not (200 <= status < 300):
         return None
     if forum:
@@ -644,21 +644,21 @@ def reader_verdict(url, target, forum=False):
             if forum:
                 return {
                     "result": "manual",
-                    "note": "Manual check: your link is on the page (loaded through a reader "
-                            "service), but whether it sits inside your comment could not be "
-                            "confirmed. It will be retried automatically.",
+                    "note": "Manual check: your link is on the page (seen in a plain-text "
+                            "copy of the page), but it could not be confirmed that the link "
+                            "is inside your comment. It will be retried automatically.",
                 }
-            return {"result": "live", "note": "Link found (confirmed through a reader service)."}
+            return {"result": "live", "note": "Link found (confirmed in a plain-text copy of the page)."}
     if forum:
         return {
             "result": "manual",
-            "note": "Manual check: the page was loaded through a reader service, but your "
-                    "comment link was not found on it. It will be retried automatically.",
+            "note": "Manual check: a plain-text copy of the page was read, but your "
+                    "comment link was not found in it. It will be retried automatically.",
         }
     return {
         "result": "manual",
-        "note": "Manual check: the page was loaded through a reader service, but your link was "
-                "not found on it. It will be retried automatically.",
+        "note": "Manual check: a plain-text copy of the page was read, but your link was "
+                "not found in it. It will be retried automatically.",
     }
 
 
@@ -712,7 +712,7 @@ def pdf_verdict(url, target):
         return {"result": "live", "note": "Link found in the PDF file."}
     return {
         "result": "manual",
-        "note": "The PDF file was read but your link was not found in it. Manual check: "
+        "note": "The PDF file was read, but your link was not found in it. Manual check: "
                 "it will be retried automatically.",
     }
 
@@ -761,15 +761,16 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                     # then 404; do not drag it out).
                     return {"result": "gone",
                             "note": "Your comment was not found on the page in two checks on "
-                                    "different days (first on %s), so this row is marked 404: "
+                                    "different days (first on %s), so the row is marked 404: "
                                     "the comment is not on the page." % prev_miss_date.isoformat()}
                 return {"result": "manual",
-                        "note": "Your comment was not found on the page (checked %d page(s)). "
-                                "Manual check: it will be checked once more tomorrow; if it is "
-                                "still missing, the row will be marked 404." % pages}
+                        "note": "Your comment was not found on the page (%d pages of the "
+                                "thread were checked). Manual check: it will be checked once "
+                                "more tomorrow; if it is still missing, the row will be "
+                                "marked 404." % pages}
     r, err = fetch(url)
     if r is None:
-        return {"result": "retry", "note": "Could not reach the page (%s). Will try again tomorrow." % type(err).__name__}
+        return {"result": "retry", "note": "The page could not be reached. It will be tried again tomorrow."}
 
     if r.status_code in BLOCKED_CODES:
         # one retry on the other host form (www. <-> bare) before giving up
@@ -781,7 +782,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
 
     code = r.status_code
     if code in (404, 410):
-        return {"result": "gone", "note": "Page returned %d." % code}
+        return {"result": "gone", "note": "The page is gone (%d)." % code}
     if code in BLOCKED_CODES:
         verdict = browser_verdict(url, target, forum=forum, community=community)
         if verdict is not None:
@@ -793,14 +794,13 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
             return verdict
         return {
             "result": "manual",
-            "note": "Site blocks automatic checks (HTTP %d). Manual check: page could not be "
-                    "confirmed by any method (last result: HTTP %d). It will be retried "
-                    "automatically." % (code, code),
+            "note": "The site blocked the automatic check (HTTP %d). Manual check: the page "
+                    "could not be confirmed in any way. It will be retried automatically." % code,
         }
     if code == 429 or code >= 500:
-        return {"result": "retry", "note": "Site answered HTTP %d. Will try again tomorrow." % code}
+        return {"result": "retry", "note": "The site answered with an error (HTTP %d), so the page could not be checked. It will be tried again tomorrow." % code}
     if not 200 <= code < 300:
-        return {"result": "manual", "note": "Unexpected HTTP %d. Check by hand." % code}
+        return {"result": "manual", "note": "The page answered in an unexpected way (HTTP %d). Check by hand." % code}
 
     ctype = r.headers.get("Content-Type", "").lower()
     if "html" not in ctype and "xml" not in ctype:
@@ -808,7 +808,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
             verdict = pdf_verdict(url, target)
             if verdict is not None:
                 return verdict
-        return {"result": "manual", "note": "Not a normal web page (for example a PDF). Check by hand."}
+        return {"result": "manual", "note": "The link does not open a normal web page (for example, it opens a PDF file). Check by hand."}
 
     if forum:
         verdict = forum_verdict_from_html(r.text, r.url, target)
@@ -829,7 +829,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
             return verdict
         return dict({
             "result": "manual",
-            "note": "Page opens but your comment link was not found. Manual check: "
+            "note": "Page opens, but your comment link was not found. Manual check: "
                     "it will be retried automatically.",
         }, **page_meta(r.text))
 
@@ -869,8 +869,8 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
         }, **meta)
     return dict({
         "result": "manual",
-        "note": "Page opens, but no link to %s was found on it (checked by every "
-                "method). If the post was published, its link is missing and needs "
+        "note": "Page opens, but no link to %s was found on it (checked in every "
+                "way). If the post was published, its link is missing and needs "
                 "to be added to the post. It will be retried automatically." % target,
     }, **meta)
 
