@@ -24,7 +24,9 @@ script results AND the extension's results, and the single email goes out
 with both. Run without that variable (a manual or local check run), the
 report step still builds and emails at the end of the run, as before.
 Standalone, this file reads only the sheet and - when present - the run's
-report_data.json; it never imports the check modules.
+report_data.json; it never imports the check modules. With no run behind
+it (the evening report), the PDF and the email body print no run counters
+at all - never a block of zeros.
 
 Email is sent only when all three environment variables are set:
   REPORT_EMAIL_TO     where the report goes
@@ -59,6 +61,22 @@ def load_data():
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
+
+
+def has_run_data(data):
+    """True when report_data.json carries an actual check run.
+
+    check_links.py saves its outcome under "phase1" and check_index.py
+    under "phase2" ({"tabs": ...}); the standalone evening run has
+    neither (the file is missing, or holds no run), so every run counter
+    would be zero. Callers use this to leave the "Summary - this run"
+    block and the email's counter lines out entirely in that case.
+    """
+    if not isinstance(data, dict):
+        return False
+    phase1 = data.get("phase1") or {}
+    phase2 = data.get("phase2") or {}
+    return bool(phase1 or (phase2.get("tabs") or {}))
 
 
 def collect(data):
@@ -380,11 +398,16 @@ def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
     small.leading = 10
 
     story = [Paragraph("Backlink Check Report", styles["Title"]),
-             Paragraph("Date: %s" % run_date, styles["Normal"]), Spacer(1, 6 * mm),
-             Paragraph("Summary - this run", styles["Heading2"])]
-    for line in summary_lines(totals, run_date)[2:]:
-        story.append(Paragraph(line, styles["Normal"]))
-    story.append(Spacer(1, 6 * mm))
+             Paragraph("Date: %s" % run_date, styles["Normal"]), Spacer(1, 6 * mm)]
+    if has_run_data(data):
+        # A check run stands behind this report: show what it did. The
+        # standalone evening report has no run - its counters would all
+        # be zero - so the block is left out entirely and the report
+        # flows straight into the sheet-based sections below.
+        story.append(Paragraph("Summary - this run", styles["Heading2"]))
+        for line in summary_lines(totals, run_date)[2:]:
+            story.append(Paragraph(line, styles["Normal"]))
+        story.append(Spacer(1, 6 * mm))
 
     if sheet:
         srows, stotals = sheet
@@ -488,7 +511,7 @@ def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
 # --------------------------------------------------------------------------
 # Email
 # --------------------------------------------------------------------------
-def send_email(totals, run_date, pdf_path, sheet_totals=None):
+def send_email(totals, run_date, pdf_path, sheet_totals=None, with_run=True):
     to = os.environ.get("REPORT_EMAIL_TO", "").strip()
     user = os.environ.get("SMTP_USER", "").strip()
     password = os.environ.get("SMTP_APP_PASSWORD", "").strip()
@@ -499,7 +522,10 @@ def send_email(totals, run_date, pdf_path, sheet_totals=None):
     msg["Subject"] = "Backlink Check Report — %s" % run_date
     msg["From"] = user
     msg["To"] = to
-    body = "\n".join(summary_lines(totals, run_date))
+    lines = summary_lines(totals, run_date)
+    if not with_run:
+        lines = lines[:1]  # the title line only: no run, so no run counters
+    body = "\n".join(lines)
     if sheet_totals is not None:
         body += "\n\nCurrent status of all backlinks:\n" + "\n".join(sheet_totals_lines(sheet_totals))
     body += "\n\nThe full report is attached as a PDF.\n"
@@ -532,7 +558,8 @@ def main(dry_run=None):
         return 0
     try:
         send_email(totals, run_date, pdf_path,
-                   sheet_totals=sheet[1] if sheet else None)
+                   sheet_totals=sheet[1] if sheet else None,
+                   with_run=has_run_data(data))
     except Exception as e:
         print("Report email failed: %s: %s" % (type(e).__name__, e))
     return 0
