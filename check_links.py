@@ -37,12 +37,14 @@ Rules
   row this phase checks also gets its DA and Spam Score refreshed from a
   free checker source (see fetch_dapa_metrics) and written into the sheet's
   existing DA and SS columns as plain numbers. All of the run's hosts are
-  fetched in ONE batch. A host the source cannot answer for (free limit,
-  error) keeps whatever values the sheet already has - a metric cell is
-  only ever written with a real, plausible value (0-100), never a guess.
-  A row whose DA or SS cell is still empty is retried on EVERY run until
-  it is filled, even when its live check is not due; if the batch cap
-  (50 hosts) forces a choice, those empty-cell hosts go first.
+  fetched, in batches of 50 (the source's per-request limit) - there is no
+  cap on how many hosts a run attempts. A host the source cannot answer
+  for (free limit, error) keeps whatever values the sheet already has - a
+  metric cell is only ever written with a real, plausible value (0-100),
+  never a guess. A row whose DA or SS cell is still empty is retried on
+  EVERY run until it is filled, even when its live check is not due; the
+  empty-cell hosts are attempted first, so if the source's free quota runs
+  out mid-run the pending debt was served before any refresh.
   This makes DA and SS the seventh and eighth columns this script writes;
   every other field rule is unchanged.
 - Indexed links are never re-checked for indexing here (indexing is phase 2).
@@ -901,22 +903,18 @@ def parse_dapa_metrics(html):
     return out
 
 
-def fetch_dapa_metrics(hosts, pause=2.0):
-    """Fetch DA + Spam Score for up to 50 hosts from the free checker at
-    dapacheckhub.com (real Moz data, no account, no key).
+def _dapa_batch(hosts, pause=2.0):
+    """One batch (at most 50 hosts) against dapacheckhub.com.
 
     One GET of the checker page (for its cookies and the hidden form
-    token), then ONE POST with every host. Returns parse_dapa_metrics()
-    of the answer, or {} when the source cannot be used at all - the
-    caller then simply keeps the sheet's existing values. Submitting in
-    the same instant as the GET is rejected by the site ("Please wait a
-    second and submit again"), so there is a short pause, and one retry
-    with a fresh token when that message comes back. Never raises.
+    token), then ONE POST with the batch's hosts. Returns
+    parse_dapa_metrics() of the answer, or {} when the source cannot be
+    used at all - the caller then simply keeps the sheet's existing
+    values. Submitting in the same instant as the GET is rejected by the
+    site ("Please wait a second and submit again"), so there is a short
+    pause, and one retry with a fresh token when that message comes back.
+    Never raises.
     """
-    hosts = [h for h in dict.fromkeys(
-        h.strip().lower() for h in hosts if h and h.strip())][:50]
-    if not hosts:
-        return {}
     for attempt in range(2):
         try:
             r = requests.get(METRICS_URL, headers=HEADERS, timeout=30)
@@ -947,6 +945,36 @@ def fetch_dapa_metrics(hosts, pause=2.0):
         except Exception:
             return {}
     return {}
+
+
+def fetch_dapa_metrics(hosts, pause=2.0):
+    """Fetch DA + Spam Score for any number of hosts from the free
+    checker at dapacheckhub.com (real Moz data, no account, no key).
+
+    The source accepts at most 50 hosts per request, so the hosts are
+    submitted in batches of 50 and the per-batch results are merged -
+    a run is never capped at 50 hosts (owner's scale instruction,
+    2026-11-03: a single day can bring 100+ new backlinks). Batches are
+    attempted in the caller's order, so hosts listed first (the
+    empty-cell debt) are served first if the source's free quota runs
+    out mid-run. Never raises; hosts no batch could answer for are
+    simply absent from the result.
+    """
+    hosts = [h for h in dict.fromkeys(
+        h.strip().lower() for h in hosts if h and h.strip())]
+    if not hosts:
+        return {}
+    merged = {}
+    for i in range(0, len(hosts), 50):
+        chunk = hosts[i:i + 50]
+        try:
+            part = _dapa_batch(chunk, pause=pause)
+        except Exception:
+            part = {}
+        for host, entry in (part or {}).items():
+            if host not in merged:
+                merged[host] = entry
+    return merged
 
 
 # --------------------------------------------------------------------------
@@ -1049,7 +1077,7 @@ def save_report_phase(key, payload):
 # --------------------------------------------------------------------------
 # Main logic
 # --------------------------------------------------------------------------
-def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500, checker=check_link, pause=1.5,
+def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300, checker=check_link, pause=1.5,
         metrics_fetcher=None):
     rows = ws.get_all_values()
     hdr_i = find_header_row(rows)
@@ -1223,10 +1251,10 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
     # Which hosts: (a) every row whose DA or SS cell is still empty - the
     # pending debt - is retried on EVERY run until it is filled, whether
     # or not its live check is due; (b) the hosts of the rows this run
-    # actually live-checked (their regular refresh). Ordering when the
-    # union passes the source's 50-host batch cap: the empty-cell hosts
-    # go FIRST and the rest wait for the next run - pending debt always
-    # outranks a refresh.
+    # actually live-checked (their regular refresh). Every host in the
+    # union is attempted (the fetcher batches by 50); the empty-cell
+    # hosts are ordered FIRST, so if the source's free quota runs out
+    # mid-run the pending debt was served before any refresh.
     metrics = report["metrics"]
     if cols["da"] is not None or cols["ss"] is not None:
         pending_rows = []  # (row_number, host) with an empty DA or SS cell
@@ -1251,7 +1279,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
             if h and h not in seen_h:
                 seen_h.add(h)
                 ordered_hosts.append(h)
-        hosts = ordered_hosts[:50]
+        hosts = ordered_hosts
         host_set = set(hosts)
         pending_hosts = {h for _rn, h in pending_rows}
         report["metrics_pending_hosts"] = sum(
