@@ -856,14 +856,15 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     if t_host and t_host in r.text.lower():
         return dict({
             "result": "manual",
-            "note": "Your domain is on the page but not as a clickable link. Manual check: "
-                    "it will be retried automatically.",
+            "note": "Page opens and mentions your domain, but there is no clickable link "
+                    "to %s on it. The link needs to be added to the page for this "
+                    "backlink to count. It will be retried automatically." % target,
         }, **meta)
     return dict({
         "result": "manual",
-        "note": "Page opens but your link was not found (removed, or built by JavaScript). "
-                "Manual check: link could not be confirmed by any method. It will be "
-                "retried automatically.",
+        "note": "Page opens, but no link to %s was found on it (checked by every "
+                "method). If the post was published, its link is missing and needs "
+                "to be added to the post. It will be retried automatically." % target,
     }, **meta)
 
 
