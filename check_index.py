@@ -52,7 +52,12 @@ never touched.
 
 At the end, the run's outcome is saved to report_data.json and the PDF
 report step runs (see send_report.py). A report failure never fails the run.
+With LINK_CHECK_NO_EMAIL=1 in the environment the report step is skipped:
+the day's single report email is sent later by the evening report run
+(`python send_report.py`), once the sheet also holds the extension's
+results for the day.
 """
+import os
 import re
 import time
 from collections import Counter
@@ -789,13 +794,21 @@ def run_all(spreadsheet, info, today, force=False, dry_run=False):
             report_tabs[cfg["tab"]] = res["report"]
     save_report_phase("phase2", {"tabs": report_tabs})
 
-    # The PDF report is a side product: it must never fail the run.
-    try:
-        import send_report
+    # The PDF report is a side product: it must never fail the run. The
+    # 12:30 check workflow sets LINK_CHECK_NO_EMAIL=1: the checks write the
+    # sheet but send no email - the day's single report email is sent later
+    # by the evening report run (python send_report.py), once the sheet
+    # also holds the extension's results for the day. Without the variable
+    # the report step runs here as before.
+    if os.environ.get("LINK_CHECK_NO_EMAIL", "").strip() == "1":
+        print("Report email skipped: it is sent by the evening report run.")
+    else:
+        try:
+            import send_report
 
-        send_report.main(dry_run=dry_run)
-    except Exception as e:
-        print("Report step failed (the check itself is complete): %s: %s" % (type(e).__name__, e))
+            send_report.main(dry_run=dry_run)
+        except Exception as e:
+            print("Report step failed (the check itself is complete): %s: %s" % (type(e).__name__, e))
     return results
 
 
