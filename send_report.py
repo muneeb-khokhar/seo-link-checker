@@ -7,12 +7,24 @@ the run) AND the current state of the Backlinks tab, and builds report.pdf:
 what this run did, the current status of EVERY backlink, and the latest
 checker notes. Both checkers - this script and the browser extension - write
 their notes into the same sheet columns, so the notes section shows the work
-of both. One emailed PDF covers both checkers: besides the script's run
-summary, a "Browser extension checks" section lists the rows the extension
+of both. One emailed PDF covers both checkers: besides the run summary, a
+"Script checks (automatic, on GitHub)" section lists the rows this script
+checked since the last report (their latest notes carry no browser marker),
+a "Browser extension checks" section lists the rows the extension
 checked in the user's Chrome since the last report (its notes carry the
-"(checked in your browser)" marker), and says plainly when it checked none.
+"(checked in your browser)" marker), and each section says plainly when its
+checker checked none.
 If the sheet cannot be read, the report falls back to the run data only.
 The finished PDF is emailed.
+
+Daily flow: the 12:30 PKT check run sets LINK_CHECK_NO_EMAIL=1, so it
+writes the sheet but sends NO email. This file is then run on its own in
+the evening (`python send_report.py`): by then the sheet holds the day's
+script results AND the extension's results, and the single email goes out
+with both. Run without that variable (a manual or local check run), the
+report step still builds and emails at the end of the run, as before.
+Standalone, this file reads only the sheet and - when present - the run's
+report_data.json; it never imports the check modules.
 
 Email is sent only when all three environment variables are set:
   REPORT_EMAIL_TO     where the report goes
@@ -234,7 +246,7 @@ def sheet_totals_lines(totals):
 
 
 # --------------------------------------------------------------------------
-# Browser extension section (the extension's work, from the same sheet)
+# Per-checker sections (each checker's work, from the same sheet)
 # --------------------------------------------------------------------------
 BROWSER_MARK = "(checked in your browser)"
 _NOTE_DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
@@ -249,6 +261,75 @@ def _note_date(note):
         return date.fromisoformat(m.group(1))
     except ValueError:
         return None
+
+
+def _fresh_notes(row, fresh, want_browser):
+    """The row's notes that belong to one checker and are fresh.
+
+    Attribution is per note, not per row: a note is the extension's when it
+    carries the "(checked in your browser)" marker, and the script's when
+    it does not. A note qualifies when its leading date is in `fresh` (the
+    run date or the day before). Returns [("Live check", note), ...].
+    """
+    notes = []
+    for label, key in (("Live check", "check_note"), ("Index check", "index_note")):
+        note = row.get(key) or ""
+        if (BROWSER_MARK in note) == want_browser and _note_date(note) in fresh:
+            notes.append((label, note))
+    return notes
+
+
+def _section_entries(rows, fresh, want_browser):
+    entries = []
+    for r in rows:
+        notes = _fresh_notes(r, fresh, want_browser)
+        if notes:
+            entries.append({
+                "num": r.get("num", ""), "url": r.get("url", ""),
+                "link_status": r.get("link_status", ""),
+                "index_status": r.get("index_status", ""),
+                "notes": notes,
+            })
+    return entries
+
+
+def _status_parts(entries):
+    """The "1 confirmed live, 1 not confirmed yet" tail of a count line,
+    read from the entries' own link statuses - nothing is guessed."""
+    n = len(entries)
+    live = sum(1 for e in entries if e["link_status"].lower() == "live")
+    gone = sum(1 for e in entries if e["link_status"] == "404")
+    parts = []
+    if live:
+        parts.append("%d confirmed live" % live)
+    if gone:
+        parts.append("%d marked gone (404)" % gone)
+    if n - live - gone:
+        parts.append("%d not confirmed yet" % (n - live - gone))
+    return ", ".join(parts)
+
+
+def script_report(rows, run_date):
+    """Build the "Script checks" section from parsed sheet rows.
+
+    Pure function - the mirror of extension_report. A row belongs to the
+    section when its latest check note or index note does NOT carry the
+    extension's browser marker AND that note's leading date is the run
+    date or the day before (the report runs daily, so that window is
+    "since the last report"). A row can appear in both sections when its
+    two notes come from different checkers.
+    """
+    if isinstance(run_date, str):
+        run_date = date.fromisoformat(run_date)
+    fresh = {run_date, run_date - timedelta(days=1)}
+    entries = _section_entries(rows, fresh, False)
+    if not entries:
+        summary = "The script has not checked any rows since the last report."
+    else:
+        n = len(entries)
+        summary = ("The script checked %d %s since the last report: %s."
+                   % (n, "row" if n == 1 else "rows", _status_parts(entries)))
+    return {"summary": summary, "entries": entries}
 
 
 def extension_report(rows, run_date):
@@ -266,20 +347,7 @@ def extension_report(rows, run_date):
     if isinstance(run_date, str):
         run_date = date.fromisoformat(run_date)
     fresh = {run_date, run_date - timedelta(days=1)}
-    entries = []
-    for r in rows:
-        notes = []
-        for label, key in (("Live check", "check_note"), ("Index check", "index_note")):
-            note = r.get(key) or ""
-            if BROWSER_MARK in note and _note_date(note) in fresh:
-                notes.append((label, note))
-        if notes:
-            entries.append({
-                "num": r.get("num", ""), "url": r.get("url", ""),
-                "link_status": r.get("link_status", ""),
-                "index_status": r.get("index_status", ""),
-                "notes": notes,
-            })
+    entries = _section_entries(rows, fresh, True)
     filled = sum(1 for r in rows
                  if (r.get("da") or "").strip() and (r.get("ss") or "").strip())
     coverage = "DA/SS is filled for %d of %d rows." % (filled, len(rows))
@@ -288,18 +356,9 @@ def extension_report(rows, run_date):
                    "report. It runs in your Chrome while Chrome is open.")
     else:
         n = len(entries)
-        live = sum(1 for e in entries if e["link_status"].lower() == "live")
-        gone = sum(1 for e in entries if e["link_status"] == "404")
-        parts = []
-        if live:
-            parts.append("%d confirmed live" % live)
-        if gone:
-            parts.append("%d marked gone (404)" % gone)
-        if n - live - gone:
-            parts.append("%d not confirmed yet" % (n - live - gone))
         summary = ("The extension checked %d %s in your browser since the "
                    "last report: %s."
-                   % (n, "row" if n == 1 else "rows", ", ".join(parts)))
+                   % (n, "row" if n == 1 else "rows", _status_parts(entries)))
     return {"summary": summary, "entries": entries, "coverage": coverage}
 
 
@@ -373,20 +432,27 @@ def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
             story.append(Paragraph("None", styles["Normal"]))
         story.append(Spacer(1, 6 * mm))
 
-        ext = extension_report(srows, run_date)
-        story.append(Paragraph("Browser extension checks (in your Chrome)", styles["Heading2"]))
-        story.append(Paragraph(ext["summary"], styles["Normal"]))
-        story.append(Spacer(1, 2 * mm))
-        for e in ext["entries"]:
-            story.append(Paragraph("<b>Row %s — %s</b>" % (e["num"], e["url"]), small))
-            story.append(Paragraph("Link status: %s. Index status: %s."
-                                   % (e["link_status"] or "not set",
-                                      e["index_status"] or "not set"), small))
-            for label, note in e["notes"]:
-                story.append(Paragraph("%s: %s" % (label, note), small))
+        def _section_block(heading, section, closing=None):
+            story.append(Paragraph(heading, styles["Heading2"]))
+            story.append(Paragraph(section["summary"], styles["Normal"]))
             story.append(Spacer(1, 2 * mm))
-        story.append(Paragraph(ext["coverage"], styles["Normal"]))
-        story.append(Spacer(1, 6 * mm))
+            for e in section["entries"]:
+                story.append(Paragraph("<b>Row %s — %s</b>" % (e["num"], e["url"]), small))
+                story.append(Paragraph("Link status: %s. Index status: %s."
+                                       % (e["link_status"] or "not set",
+                                          e["index_status"] or "not set"), small))
+                for label, note in e["notes"]:
+                    story.append(Paragraph("%s: %s" % (label, note), small))
+                story.append(Spacer(1, 2 * mm))
+            if closing:
+                story.append(Paragraph(closing, styles["Normal"]))
+            story.append(Spacer(1, 6 * mm))
+
+        _section_block("Script checks (automatic, on GitHub)",
+                       script_report(srows, run_date))
+        ext = extension_report(srows, run_date)
+        _section_block("Browser extension checks (in your Chrome)",
+                       ext, closing=ext["coverage"])
 
     for tab in tabs:
         if not tab["rows"]:
