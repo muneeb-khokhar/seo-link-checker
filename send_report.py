@@ -7,8 +7,12 @@ the run) AND the current state of the Backlinks tab, and builds report.pdf:
 what this run did, the current status of EVERY backlink, and the latest
 checker notes. Both checkers - this script and the browser extension - write
 their notes into the same sheet columns, so the notes section shows the work
-of both. If the sheet cannot be read, the report falls back to the run data
-only. The finished PDF is emailed.
+of both. One emailed PDF covers both checkers: besides the script's run
+summary, a "Browser extension checks" section lists the rows the extension
+checked in the user's Chrome since the last report (its notes carry the
+"(checked in your browser)" marker), and says plainly when it checked none.
+If the sheet cannot be read, the report falls back to the run data only.
+The finished PDF is emailed.
 
 Email is sent only when all three environment variables are set:
   REPORT_EMAIL_TO     where the report goes
@@ -23,9 +27,10 @@ Run standalone:  python send_report.py [--dry-run]
 """
 import json
 import os
+import re
 import smtplib
 import sys
-from datetime import date
+from datetime import date, timedelta
 from email.message import EmailMessage
 
 DATA_FILE = os.environ.get("REPORT_DATA", "report_data.json")
@@ -116,10 +121,11 @@ def _clean_header(h):
 def sheet_rows_from_values(values):
     """Parse a Backlinks tab grid into (rows, totals). Pure function.
 
-    Each row: project, type, url, link_status, index_status, last_checked,
-    check_note, last_index_check, index_note. The legacy placeholder text
-    "Check on Google (site:)" in the index note is an old hyperlink label,
-    not a checker comment, so it is treated as no note.
+    Each row: num (the sheet's # value), project, type, url, da, ss,
+    link_status, index_status, last_checked, check_note, last_index_check,
+    index_note. The legacy placeholder text "Check on Google (site:)" in
+    the index note is an old hyperlink label, not a checker comment, so
+    it is treated as no note.
     """
     hdr_i = None
     cols = {}
@@ -131,6 +137,17 @@ def sheet_rows_from_values(values):
                     ("date", "project", "backlink url", "type", "link status",
                      "index status", "last checked", "auto check note",
                      "last index check", "auto index note") if name in cleaned}
+            # Optional columns, resolved the same tolerant way as
+            # check_links.find_metric_cols: "#" may carry the row number,
+            # the spam header reads "SS (spam %)" in the sheet.
+            if "#" in cleaned:
+                cols["#"] = cleaned.index("#")
+            if "da" in cleaned:
+                cols["da"] = cleaned.index("da")
+            for j, name in enumerate(cleaned):
+                if name == "ss" or name.startswith("ss") or "spam" in name:
+                    cols["ss"] = j
+                    break
             break
     if hdr_i is None or "backlink url" not in cols:
         return None
@@ -141,15 +158,20 @@ def sheet_rows_from_values(values):
 
     rows, totals = [], {"total": 0, "live": 0, "gone": 0, "pitched": 0,
                         "rejected": 0, "indexed": 0, "non_indexed": 0, "pending": 0}
-    for row in values[hdr_i + 1:]:
+    for pos, row in enumerate(values[hdr_i + 1:]):
         url = cell(row, "backlink url")
         if not url:
             continue
         idx_note = cell(row, "auto index note")
         if idx_note.lower().startswith("check on google"):
             idx_note = ""
+        num = cell(row, "#")
+        if not num.isdigit():
+            num = str(hdr_i + 2 + pos)  # the 1-based sheet row number
         rows.append({
+            "num": num,
             "project": cell(row, "project"), "type": cell(row, "type"), "url": url,
+            "da": cell(row, "da"), "ss": cell(row, "ss"),
             "link_status": cell(row, "link status"), "index_status": cell(row, "index status"),
             "last_checked": cell(row, "last checked"), "check_note": cell(row, "auto check note"),
             "last_index_check": cell(row, "last index check"), "index_note": idx_note,
@@ -209,6 +231,76 @@ def sheet_totals_lines(totals):
         "Not indexed: %d" % totals["non_indexed"],
         "Index pending: %d" % totals["pending"],
     ]
+
+
+# --------------------------------------------------------------------------
+# Browser extension section (the extension's work, from the same sheet)
+# --------------------------------------------------------------------------
+BROWSER_MARK = "(checked in your browser)"
+_NOTE_DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
+
+
+def _note_date(note):
+    """The leading YYYY-MM-DD of a checker note, as a date, or None."""
+    m = _NOTE_DATE_RE.match(note or "")
+    if not m:
+        return None
+    try:
+        return date.fromisoformat(m.group(1))
+    except ValueError:
+        return None
+
+
+def extension_report(rows, run_date):
+    """Build the "Browser extension checks" section from parsed sheet rows.
+
+    Pure function. A row belongs to the section when its latest check note
+    or index note carries the extension's "(checked in your browser)"
+    marker AND that note's leading date is the run date or the day before
+    (the report runs daily, so that window is "since the last report").
+    The summary counts are read from the rows themselves - nothing is
+    guessed. DA/SS coverage counts a row only when BOTH values are filled;
+    the sheet does not record which checker filled a cell, so the line
+    never names one.
+    """
+    if isinstance(run_date, str):
+        run_date = date.fromisoformat(run_date)
+    fresh = {run_date, run_date - timedelta(days=1)}
+    entries = []
+    for r in rows:
+        notes = []
+        for label, key in (("Live check", "check_note"), ("Index check", "index_note")):
+            note = r.get(key) or ""
+            if BROWSER_MARK in note and _note_date(note) in fresh:
+                notes.append((label, note))
+        if notes:
+            entries.append({
+                "num": r.get("num", ""), "url": r.get("url", ""),
+                "link_status": r.get("link_status", ""),
+                "index_status": r.get("index_status", ""),
+                "notes": notes,
+            })
+    filled = sum(1 for r in rows
+                 if (r.get("da") or "").strip() and (r.get("ss") or "").strip())
+    coverage = "DA/SS is filled for %d of %d rows." % (filled, len(rows))
+    if not entries:
+        summary = ("The extension has not checked any rows since the last "
+                   "report. It runs in your Chrome while Chrome is open.")
+    else:
+        n = len(entries)
+        live = sum(1 for e in entries if e["link_status"].lower() == "live")
+        gone = sum(1 for e in entries if e["link_status"] == "404")
+        parts = []
+        if live:
+            parts.append("%d confirmed live" % live)
+        if gone:
+            parts.append("%d marked gone (404)" % gone)
+        if n - live - gone:
+            parts.append("%d not confirmed yet" % (n - live - gone))
+        summary = ("The extension checked %d %s in your browser since the "
+                   "last report: %s."
+                   % (n, "row" if n == 1 else "rows", ", ".join(parts)))
+    return {"summary": summary, "entries": entries, "coverage": coverage}
 
 
 # --------------------------------------------------------------------------
@@ -279,6 +371,21 @@ def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
             story.append(Spacer(1, 2 * mm))
         if not noted:
             story.append(Paragraph("None", styles["Normal"]))
+        story.append(Spacer(1, 6 * mm))
+
+        ext = extension_report(srows, run_date)
+        story.append(Paragraph("Browser extension checks (in your Chrome)", styles["Heading2"]))
+        story.append(Paragraph(ext["summary"], styles["Normal"]))
+        story.append(Spacer(1, 2 * mm))
+        for e in ext["entries"]:
+            story.append(Paragraph("<b>Row %s — %s</b>" % (e["num"], e["url"]), small))
+            story.append(Paragraph("Link status: %s. Index status: %s."
+                                   % (e["link_status"] or "not set",
+                                      e["index_status"] or "not set"), small))
+            for label, note in e["notes"]:
+                story.append(Paragraph("%s: %s" % (label, note), small))
+            story.append(Spacer(1, 2 * mm))
+        story.append(Paragraph(ext["coverage"], styles["Normal"]))
         story.append(Spacer(1, 6 * mm))
 
     for tab in tabs:
