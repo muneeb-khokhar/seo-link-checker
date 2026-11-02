@@ -2,7 +2,8 @@ name: Backlink link checker
 
 on:
   schedule:
-    - cron: "30 7 * * *"   # every day at 12:30 Pakistan time (07:30 UTC) - phase 1 (live / 404) and phase 2 (indexing) in one run; the report email follows, usually by about 13:00 PKT
+    - cron: "30 7 * * *"  # every day at 12:30 Pakistan time (07:30 UTC) - phase 1 (live / 404) and phase 2 (indexing) in one run; this run sends NO email
+    - cron: "0 15 * * *"  # every day at 20:00 Pakistan time (15:00 UTC) - report only: builds the day's combined PDF from the sheet (script + extension results) and emails it
   workflow_dispatch:
     inputs:
       force:
@@ -11,6 +12,10 @@ on:
         default: false
       dry_run:
         description: "Dry run: show what would change, write nothing to the sheet"
+        type: boolean
+        default: false
+      report_only:
+        description: "Report only: build the combined PDF from the sheet and email it, without checking links"
         type: boolean
         default: false
 
@@ -37,15 +42,25 @@ jobs:
         run: pip install -r requirements.txt
 
       - name: Install browser for blocked pages
+        if: ${{ github.event.schedule != '0 15 * * *' && !inputs.report_only }}
         run: python -m playwright install --with-deps chromium
 
       - name: Check links and update the sheet
+        if: ${{ github.event.schedule != '0 15 * * *' && !inputs.report_only }}
         env:
           SHEET_ID: ${{ secrets.SHEET_ID }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           FORCE: ${{ inputs.force }}
           DRY_RUN: ${{ inputs.dry_run }}
+          LINK_CHECK_NO_EMAIL: "1"
+        run: python check_links.py
+
+      - name: Build and email the combined report
+        if: ${{ github.event.schedule == '0 15 * * *' || inputs.report_only }}
+        env:
+          SHEET_ID: ${{ secrets.SHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           REPORT_EMAIL_TO: ${{ secrets.REPORT_EMAIL_TO }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_APP_PASSWORD: ${{ secrets.SMTP_APP_PASSWORD }}
-        run: python check_links.py
+        run: python send_report.py
