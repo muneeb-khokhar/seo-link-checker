@@ -75,13 +75,14 @@ def collect(data):
         "new_indexed": sum(len(t.get("indexed_rows", [])) for t in phase2.values()),
         "new_non_indexed": sum(len(t.get("non_indexed_rows", [])) for t in phase2.values()),
         "waiting": sum(int(t.get("waiting", 0)) for t in phase2.values()),
+        "metrics": p1.get("metrics") or {},
     }
     manual_rows = list(p1.get("manual_rows", []))
     return totals, tabs, manual_rows
 
 
 def summary_lines(totals, run_date):
-    return [
+    lines = [
         "Backlink Check Report — %s" % run_date,
         "",
         "Pages checked: %d" % totals["checked"],
@@ -92,6 +93,15 @@ def summary_lines(totals, run_date):
         "Newly marked not indexed: %d" % totals["new_non_indexed"],
         "Still waiting to be indexed: %d" % totals["waiting"],
     ]
+    metrics = totals.get("metrics") or {}
+    if int(metrics.get("hosts_attempted", 0) or 0) > 0:
+        lines.append(
+            "Domain metrics: DA updated for %d links, SS updated for %d links "
+            "(%d hosts failed, values kept)." % (
+                int(metrics.get("da_filled", 0) or 0),
+                int(metrics.get("ss_filled", 0) or 0),
+                len(metrics.get("failed_hosts") or [])))
+    return lines
 
 
 # --------------------------------------------------------------------------
