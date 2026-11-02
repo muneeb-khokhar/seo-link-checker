@@ -33,6 +33,15 @@ Rules
   comment may sit on another page of the thread, or load late).
 - The run is daily, so a row entered today is first checked within
   24 hours; the whole Backlinks tab is covered, not a fixed list.
+- Domain metrics (owner's instruction, 2026-11-02): in the SAME run, every
+  row this phase checks also gets its DA and Spam Score refreshed from a
+  free checker source (see fetch_dapa_metrics) and written into the sheet's
+  existing DA and SS columns as plain numbers. All of the run's hosts are
+  fetched in ONE batch. A host the source cannot answer for (free limit,
+  error) keeps whatever values the sheet already has - a metric cell is
+  only ever written with a real, plausible value (0-100), never a guess.
+  This makes DA and SS the seventh and eighth columns this script writes;
+  every other field rule is unchanged.
 - Indexed links are never re-checked for indexing here (indexing is phase 2).
 - Each run's outcome is also saved to report_data.json for the PDF report
   (see send_report.py).
@@ -805,6 +814,139 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
 
 
 # --------------------------------------------------------------------------
+# Domain metrics (DA / Spam Score) for the rows this phase checks
+# --------------------------------------------------------------------------
+METRICS_URL = "https://dapacheckhub.com/"
+
+
+def _metric_value(v):
+    """A metric as a plain int when it is a plausible 0-100 number, else
+    None. Strings that merely look numeric are accepted; booleans, NaN,
+    infinities and out-of-range numbers are not values."""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f != f or f in (float("inf"), float("-inf")) or not (0 <= f <= 100):
+        return None
+    return int(round(f))
+
+
+def parse_dapa_metrics(html):
+    """Parse the JSON result block the DA checker embeds in its answer
+    page: {"tool":"dapa","head":[...],"rows":[[host, DA, PA, ...], ...]}.
+
+    Columns are matched by their header names, never by fixed position -
+    the source has changed its column set before (an Ahrefs DR column
+    appeared between PA and Spam Score). A row the source marks as
+    'Free limit reached', and any row without usable numbers, comes back
+    as a failure for that host (ok=False), never as values.
+    Returns {host: {"da": int|None, "spam": int|None, "ok": bool}}.
+    """
+    text = html or ""
+    start = text.find('{"tool"')
+    if start < 0:
+        return {}
+    depth, end = 0, None
+    for i in range(start, len(text)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                break
+    if end is None:
+        return {}
+    try:
+        blob = json.loads(text[start:end])
+    except Exception:
+        return {}
+    if not isinstance(blob, dict) or blob.get("tool") != "dapa":
+        return {}
+    head = [str(h).strip().lower() for h in (blob.get("head") or [])]
+
+    def col(pred, default=None):
+        for i, h in enumerate(head):
+            if pred(h):
+                return i
+        return default
+
+    host_i = col(lambda h: h == "domain", 0)
+    da_i = col(lambda h: h == "da")
+    spam_i = col(lambda h: h.startswith("spam"))
+    status_i = col(lambda h: h == "status")
+    out = {}
+    for row in blob.get("rows") or []:
+        if not isinstance(row, list) or host_i >= len(row):
+            continue
+        host = str(row[host_i] or "").strip().lower()
+        if not host:
+            continue
+        status = ""
+        if status_i is not None and status_i < len(row):
+            status = str(row[status_i] or "").lower()
+        if "limit" in status:
+            out[host] = {"da": None, "spam": None, "ok": False}
+            continue
+        da = _metric_value(row[da_i]) if da_i is not None and da_i < len(row) else None
+        spam = _metric_value(row[spam_i]) if spam_i is not None and spam_i < len(row) else None
+        out[host] = {"da": da, "spam": spam, "ok": da is not None or spam is not None}
+    return out
+
+
+def fetch_dapa_metrics(hosts, pause=2.0):
+    """Fetch DA + Spam Score for up to 50 hosts from the free checker at
+    dapacheckhub.com (real Moz data, no account, no key).
+
+    One GET of the checker page (for its cookies and the hidden form
+    token), then ONE POST with every host. Returns parse_dapa_metrics()
+    of the answer, or {} when the source cannot be used at all - the
+    caller then simply keeps the sheet's existing values. Submitting in
+    the same instant as the GET is rejected by the site ("Please wait a
+    second and submit again"), so there is a short pause, and one retry
+    with a fresh token when that message comes back. Never raises.
+    """
+    hosts = [h for h in dict.fromkeys(
+        h.strip().lower() for h in hosts if h and h.strip())][:50]
+    if not hosts:
+        return {}
+    for attempt in range(2):
+        try:
+            r = requests.get(METRICS_URL, headers=HEADERS, timeout=30)
+            if r is None or r.status_code != 200:
+                return {}
+            m = re.search(r'name="ft"\s+value="([^"]+)"', r.text or "")
+            if m is None:
+                m = re.search(r'value="([^"]+)"[^>]*name="ft"', r.text or "")
+            if m is None:
+                return {}
+            if pause:
+                time.sleep(pause)
+            r2 = requests.post(
+                METRICS_URL, headers=HEADERS, timeout=60,
+                cookies=getattr(r, "cookies", None),
+                data={"q": "\n".join(hosts), "mode": "domain",
+                      "ft": m.group(1), "company_website": ""})
+            if r2 is None or r2.status_code != 200:
+                return {}
+            parsed = parse_dapa_metrics(r2.text or "")
+            if parsed:
+                return parsed
+            if attempt == 0 and "wait a second" in (r2.text or "").lower():
+                if pause:
+                    time.sleep(pause * 2)
+                continue
+            return {}
+        except Exception:
+            return {}
+    return {}
+
+
+# --------------------------------------------------------------------------
 # Sheet helpers
 # --------------------------------------------------------------------------
 def clean_header(value):
@@ -817,6 +959,20 @@ def find_col(header, label):
         if clean_header(cell).lower().startswith(label):
             return i
     return None
+
+
+def find_metric_cols(header):
+    """Indexes of the DA and SS columns, as (da_i, ss_i); either may be
+    None. Matched by their exact short names so that 'Date' is never
+    mistaken for 'DA'; the SS header reads 'SS (spam %)' in the sheet."""
+    da = ss = None
+    for i, cell in enumerate(header):
+        name = clean_header(cell).lower()
+        if da is None and (name == "da" or name.startswith("da ") or name.startswith("da(")):
+            da = i
+        elif ss is None and (name == "ss" or name.startswith("ss") or "spam" in name):
+            ss = i
+    return da, ss
 
 
 def find_header_row(rows):
@@ -890,7 +1046,8 @@ def save_report_phase(key, payload):
 # --------------------------------------------------------------------------
 # Main logic
 # --------------------------------------------------------------------------
-def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500, checker=check_link, pause=1.5):
+def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500, checker=check_link, pause=1.5,
+        metrics_fetcher=None):
     rows = ws.get_all_values()
     hdr_i = find_header_row(rows)
     if hdr_i is None:
@@ -907,6 +1064,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
     cols["project"] = find_col(header, "Project")  # optional; names the brand for comment rows
     cols["idx_checked"] = find_col(header, "Last index check")  # optional; comment rows set it
     cols["idx_note"] = find_col(header, "Auto index note")  # optional; comment rows set it
+    cols["da"], cols["ss"] = find_metric_cols(header)  # optional; DA / SS auto-fill (2026-11-02)
 
     width = len(header)
     while width and not clean_header(header[width - 1]):
@@ -938,7 +1096,9 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
     status_cells, raw_cells = [], []
     stats = Counter()
     report = {"tab": ws.title, "checked": 0, "live": 0, "gone": 0, "manual": 0, "retry": 0,
-              "new_live": [], "new_gone": [], "manual_rows": []}
+              "new_live": [], "new_gone": [], "manual_rows": [],
+              "metrics": {"hosts_attempted": 0, "da_filled": 0, "ss_filled": 0, "failed_hosts": []}}
+    metric_rows = []  # (row_number, host) for every row this run actually checks
     started = time.time()
 
     for r_i in range(hdr_i + 1, len(rows)):
@@ -989,6 +1149,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                          community=(row_type == "community"),
                          comment_mode=comment_mode, hosts=hosts,
                          today=today, prev_miss_date=prev_miss_date)
+        metric_rows.append((r_i + 1, host_of(url)))
         time.sleep(pause)
         kind, note = result["result"], result["note"]
         row_no = r_i + 1
@@ -1049,6 +1210,47 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
         print("row %d | %s | %s | %s%s" % (row_no, kind.upper(), url[:70], note,
                                            (" | " + ", ".join(meta_bits)) if meta_bits else ""))
 
+    # Domain metrics for the rows checked above: ONE batched fetch for all
+    # of the run's hosts, then a write per row - but only for values the
+    # source really returned. A failed or limit-reached host keeps the
+    # values the sheet already has. (In a dry run the fetch still happens
+    # and the would-be values are printed; nothing is written.)
+    metrics = report["metrics"]
+    if metric_rows and (cols["da"] is not None or cols["ss"] is not None):
+        hosts = []
+        for _rn, h in metric_rows:
+            if h and h not in hosts:
+                hosts.append(h)
+        if hosts:
+            metrics["hosts_attempted"] = len(hosts)
+            fetcher = metrics_fetcher if metrics_fetcher is not None else fetch_dapa_metrics
+            try:
+                found = fetcher(hosts) or {}
+            except Exception:
+                found = {}
+            served = set()
+            for row_no, h in metric_rows:
+                entry = found.get(h)
+                if not entry:
+                    continue
+                if entry.get("da") is not None or entry.get("spam") is not None:
+                    served.add(h)
+                if cols["da"] is not None and entry.get("da") is not None:
+                    status_cells.append((row_no, cols["da"], entry["da"]))
+                    metrics["da_filled"] += 1
+                if cols["ss"] is not None and entry.get("spam") is not None:
+                    status_cells.append((row_no, cols["ss"], entry["spam"]))
+                    metrics["ss_filled"] += 1
+            metrics["failed_hosts"] = [h for h in hosts if h not in served]
+            for h in hosts:
+                entry = found.get(h)
+                if entry and (entry.get("da") is not None or entry.get("spam") is not None):
+                    print("metrics | %s | DA %s | SS %s%s" % (
+                        h, entry.get("da"), entry.get("spam"),
+                        " (dry run - not written)" if dry_run else ""))
+                else:
+                    print("metrics | %s | no values returned - existing values kept" % h)
+
     if dry_run:
         print("DRY RUN: nothing was written. Would change %d status cells." % len(status_cells))
     else:
@@ -1056,7 +1258,8 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
         write_cells(ws, raw_cells, "RAW")
     print("Summary:", dict(stats))
     save_report_phase("phase1", report)
-    return {"stats": dict(stats), "status_cells": status_cells, "raw_cells": raw_cells, "cols": cols}
+    return {"stats": dict(stats), "status_cells": status_cells, "raw_cells": raw_cells, "cols": cols,
+            "metrics": metrics}
 
 
 def open_worksheet():
