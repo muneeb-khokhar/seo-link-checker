@@ -76,6 +76,7 @@ def collect(data):
         "new_non_indexed": sum(len(t.get("non_indexed_rows", [])) for t in phase2.values()),
         "waiting": sum(int(t.get("waiting", 0)) for t in phase2.values()),
         "metrics": p1.get("metrics") or {},
+        "metrics_pending_hosts": int(p1.get("metrics_pending_hosts", 0) or 0),
     }
     manual_rows = list(p1.get("manual_rows", []))
     return totals, tabs, manual_rows

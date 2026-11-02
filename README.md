@@ -98,7 +98,7 @@ GitHub par **Actions > Backlink link checker > Run workflow** mein `dry_run` tic
 
 ## Domain metrics: DA / SS auto-fill (part of Phase 1, added 2026-11-02)
 
-Since the owner's instruction of 2 Nov 2026, Phase 1 does one more job in the **same run**: for every row it actually checks, it also refreshes that row's **DA** and **Spam Score** and writes them into the sheet's existing **DA** and **SS** columns as plain numbers (DA 0–100; SS is the percent value, e.g. `1` for 1%). This expands the columns the automation may write from six to **eight** — the original six plus DA and SS. Every other field rule is unchanged: the owner's own **Notes** column is never read or written, and the sheet layout is never modified.
+Since the owner's instruction of 2 Nov 2026, Phase 1 does one more job in the **same run**: for every row it actually checks, it also refreshes that row's **DA** and **Spam Score** and writes them into the sheet's existing **DA** and **SS** columns as plain numbers (DA 0–100; SS is the percent value, e.g. `1` for 1%). Rows whose DA or SS cell is still empty are retried on **every** run until filled, even when their live check is not due — nothing is left pending. This expands the columns the automation may write from six to **eight** — the original six plus DA and SS. Every other field rule is unchanged: the owner's own **Notes** column is never read or written, and the sheet layout is never modified.
 
 How it works:
 
@@ -107,7 +107,7 @@ How it works:
 - **Source:** [dapacheckhub.com](https://dapacheckhub.com/) — a free checker (no account, no API key) that serves real Moz data. Verified against the sheet's own values on 2026-11-02: it returned DA 95 / Spam 1 for medium.com, exactly the sheet's DA 95 for the Medium row.
 - **Write rule:** a DA or SS cell is written only when the source returns a plausible fresh value (a number from 0 to 100). Each value is judged on its own — if Spam Score is missing but DA is present, DA alone is written.
 - **Keep-old-on-failure:** if a host fails or the source answers "Free limit reached", the existing cell values are left untouched. No value is ever guessed or blanked.
-- **Free-limit behaviour:** the source answers instantly for domains already in its cache; fresh (uncached) domains can come back as "Free limit reached" with no values. Those rows keep their old values and simply try again on a later run — by then the domain is usually cached. In a dry run the fetch still happens and the would-be values are printed in the log, but nothing is written.
+- **Free-limit behaviour:** the source answers instantly for domains already in its cache; fresh (uncached) domains can come back as "Free limit reached" with no values. Those rows keep their old values and are retried on the very next run — a row with an empty DA or SS cell is attempted on every run until it is filled, and when the 50-host batch cap forces a choice, those empty-cell hosts are fetched ahead of the checked rows' refresh. In a dry run the fetch still happens and the would-be values are printed in the log, but nothing is written.
 - **Report:** the run's `report_data.json` phase-1 payload carries `metrics` (`hosts_attempted`, `da_filled`, `ss_filled`, `failed_hosts`), and when at least one host was attempted the PDF/email summary gains one line, e.g. "Domain metrics: DA updated for 3 links, SS updated for 2 links (1 hosts failed, values kept)."
 
 Fallback sources were vetted on 2026-11-02 and **none passed**, so the metrics step ships with the single primary source above:
