@@ -1,6 +1,6 @@
 # SEO Link Checker (Phase 1: live / 404, Phase 2: indexing, Report: PDF email)
 
-Ye script har din GitHub ke server par chalti hai (aapka computer off ho tab bhi) aur teen kaam karti hai: links ka live/404 check, un ka index check, aur run ki PDF report email.
+Ye script har din **ek hi run** mein GitHub ke server par chalti hai — rozana **13:00 PKT** (aapka computer off ho tab bhi) — aur teen kaam ek sath karti hai: links ka live/404 check, un ka index check, aur run ki PDF report email.
 
 ## Phase 1: Backlinks tab ka live / 404 check
 
@@ -20,26 +20,21 @@ Script page ko is tartib se kholne ki koshish karti hai — pehla tareeqa na cha
 
 - **Rozana dobara koshish:** jis row ka aakhri natija confirm na hua ho (note mein "Manual check" ya "Check by hand") wo **har roz ki run** mein dobara check hoti hai, jab tak Live ya 404 confirm na ho jaye. Confirm shuda rows ka check 7 din ke waqfay se hota hai.
 - `Rejected` wali rows skip hoti hain. URL khali ho to row skip hoti hai.
-- Columns jo istemal hote hain: **Last checked**, **Auto check note** (na hon to khud ban jate hain). Aapke apne **Notes** column ko script kabhi nahi likhti.
+- Columns jo istemal hote hain wo pehle se sheet mein mojood honay chahiye — script layout kabhi nahi badalti aur koi column khud nahi banati: **Link status**, **Last checked**, **Auto check note**. Koi lazmi column ghayib ho to wo tab skip ho jati hai aur log mein wajah likh jati hai. Aapke apne **Notes** column ko script kabhi nahi parhti aur kabhi nahi likhti.
 
-## Phase 2: Indexing check — khud faisla, search ke saboot se
+## Phase 2: Indexing check — search ke saboot se, rounds mein
 
-Kin rows ko dekhti hai: Backlinks tab mein **Live** links, aur Blogs, Product Pages, Solution Pages, Case Studies mein **Published** rows, jinka Index status abhi **Indexed** nahi hai. Indexed hone ke baad us row ka index check band ho jata hai (live check chalta rehta hai). 404 wali rows skip hoti hain.
+Scope sirf **Backlinks tab** hai. Har row apni **Date** se chalti hai: index rounds **Date+7** se shuru hote hain, aur Non-indexed hone ke baad har **7 din** baad dobara hote hain, jab tak row **Indexed** na ho jaye. Indexed hone ke baad us row ka index check band ho jata hai (live check chalta rehta hai). 404 wali rows skip hoti hain, aur Social Bookmarking rows ke index rounds nahi hote. Forum aur community-comment rows ka index un ke comment ke andar wale link se tay hota hai — ye search rounds un par lagu nahi hote.
 
-Har due row ke liye script page ka exact URL **do alag sources** par search karti hai: **Bing** aur **DuckDuckGo**. Har source ka jawab hota hai: **FOUND** (exact URL results mein maujood), **NOT_FOUND** (search theek chali, URL nahi mila), ya **ERROR** (search chal hi nahi saki — block/timeout).
+Har round mein script page ka exact URL aur `site:` search **do alag sources** par karti hai: **Bing** aur **DuckDuckGo**. Har source ka jawab hota hai: **FOUND** (exact URL results mein maujood), **NOT_FOUND** (search theek chali, URL nahi mila), ya **ERROR** (search chal hi nahi saki — block/timeout).
 
-| Dono sources ka jawab | Index status | Note |
-|---|---|---|
-| FOUND + FOUND | **Indexed** | "Indexed — confirmed in web search (2 sources)." |
-| FOUND + ERROR | **Indexed** | "Indexed — confirmed in web search (1 source; other source unavailable)." |
-| FOUND + NOT_FOUND (ikhtilaf) | badla nahi jata | "Index check: conflicting search results — will re-check." — row agli run mein dobara check hoti hai |
-| NOT_FOUND + NOT_FOUND, pehli dafa | badla nahi jata | "Not found in web search yet (miss 1) — will re-check." — row agli run mein dobara check hoti hai |
-| NOT_FOUND + NOT_FOUND, dusri dafa lagatar | **Non-indexed** | "Non-indexed — not found in web search after repeated checks." |
-| ERROR + ERROR | badla nahi jata, date bhi nahi lagti | "Index check could not run — will retry." |
+- Kisi bhi source par **FOUND** → script usi waqt **Indexed** set kar deti hai.
+- Kahin na mile → script **sirf note** likhti hai (not-found ka record, tareekh ke sath) — **Non-indexed script kabhi set nahi karti**. Non-indexed ka faisla checker extension karti hai: wo apni Google + Bing jaanch aur 60 minute baad ki dobara jaanch ke baad, script ke record ke sath mila kar, status lagati hai.
+- **ERROR** ya dono sources ka ikhtilaf kabhi "not found" nahi gina jata — row aglay round mein dobara check hoti hai.
 
-Usool: status sirf tab badalta hai jab saboot us ke haq mein ho. Saboot adhoora ya mukhalif ho to script andaza nahi lagati — row agli run mein dobara check ho jati hai.
+Usool: status sirf tab badalta hai jab saboot us ke haq mein ho. Saboot adhoora ya mukhalif ho to script andaza nahi lagati.
 
-Har tab mein 2 columns istemal hote hain: **Last index check** aur **Auto index note** (na hon to khud ban jate hain). Aapke apne **Notes** column ko script kabhi nahi likhti.
+Columns pehle se mojood honay chahiye: **Index status**, **Last index check**, **Auto index note** — script koi column khud nahi banati; lazmi column ghayib ho to tab skip ho jati hai aur log mein wajah aa jati hai. Aapke apne **Notes** column ko script kabhi nahi parhti aur kabhi nahi likhti.
 
 ## "Manual check" ka matlab
 
@@ -50,7 +45,7 @@ Note mein **"Manual check"** ka matlab hai: script ne saare tareeqay azma liye (
 
 ## Report: PDF email
 
-Har run ke aakhir mein, agar us run mein kuch check hua ho, script ek **PDF report** banati hai: aasan alfaz mein khulasa (kitne pages check hue, kitne Live, kitne 404, kitne manual check ke muntazir, kitne naye Indexed / Non-indexed hue) aur har tab ki ahem rows ki chhoti table. Kuch check hi na hua ho to koi email nahi jati.
+Har run ke aakhir mein script ek **PDF report** banati aur email karti hai (bashart ye ke sheet parhi ja sake): aasan alfaz mein us run ka khulasa (kitne pages check hue, kitne Live, kitne 404, kitne manual check ke muntazir, kitne naye Indexed / Non-indexed hue) aur **saaray backlinks ki mojooda haalat** ki mukammal table — sirf us run mein badli hui rows nahi.
 
 Email sirf tab jati hai jab teeno secrets set hon (neeche Setup dekhein). PDF ya email ke text mein **report wasool karne wale ka email address kahin print nahi hota**.
 
@@ -117,3 +112,5 @@ Fallback sources were vetted on 2026-11-02 and **none passed**, so the metrics s
 - **da-checker.org** — rejected earlier: captcha-protected.
 
 If the primary source is ever down or changes shape, the run simply keeps the existing DA/SS values and reports the failed hosts — the live/index checks are not affected.
+
+**Second channel (checker extension, added 2026-11-02):** rows this step leaves empty are also picked up by the Backlink Checker browser extension (v1.0.19+). After its own checks it opens Moz's own free Domain Analysis page (`moz.com/domain-analysis?site=<host>`, no account needed) in the owner's Chrome, reads the Domain Authority and Spam Score from the page, and fills only the cells that are still empty — at most 2 hosts per cycle and 3 hosts per day, respecting Moz's free allowance. Verified live on 2026-11-02: it filled SS 3 for news.bangboxonline.com (DA 37 already present) and SS 1 for medium.com (DA 95 already present), matching Moz's own displayed values exactly. If that page shows a login wall, captcha, or limit message, the host is skipped for the day — nothing is solved or bypassed.
