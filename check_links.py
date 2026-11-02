@@ -1179,7 +1179,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                     raw_cells.append((row_no, cols["idx_note"], "%s Indexed — your comment link "
                                       "was found on the page." % today.isoformat()))
                 if cols.get("idx_checked") is not None:
-                    raw_cells.append((row_no, cols["idx_checked"], today.isoformat()))
+                    status_cells.append((row_no, cols["idx_checked"], today.isoformat()))
             if result.get("comment_found"):
                 # The owner's comment itself is on the page (so the row
                 # is Live), but it carries no link - the Index status is
@@ -1191,7 +1191,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
                                       "was found on the page, but it does not contain your link."
                                       % today.isoformat()))
                 if cols.get("idx_checked") is not None:
-                    raw_cells.append((row_no, cols["idx_checked"], today.isoformat()))
+                    status_cells.append((row_no, cols["idx_checked"], today.isoformat()))
         elif kind == "gone":
             if status_now != "404":
                 status_cells.append((row_no, cols["status"], "404"))
@@ -1203,7 +1203,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
 
         raw_cells.append((row_no, cols["note"], "%s %s" % (today.isoformat(), note)))
         if kind != "retry":  # a retry keeps the link "due" so tomorrow's run tries again
-            raw_cells.append((row_no, cols["checked"], today.isoformat()))
+            status_cells.append((row_no, cols["checked"], today.isoformat()))
         meta_bits = []
         if result.get("title"):
             meta_bits.append("title=%r" % result["title"][:80])
@@ -1298,7 +1298,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
     if dry_run:
         print("DRY RUN: nothing was written. Would change %d status cells." % len(status_cells))
     else:
-        write_cells(ws, status_cells, "USER_ENTERED")  # same way the dropdown stores values
+        write_cells(ws, status_cells, "USER_ENTERED")  # dropdown values, and dates so they parse as real dates (matching the extension)
         write_cells(ws, raw_cells, "RAW")
     print("Summary:", dict(stats))
     save_report_phase("phase1", report)

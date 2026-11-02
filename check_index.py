@@ -691,7 +691,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             if "does not allow indexing" not in note_now:
                 raw.append((row_no, cols["note"], "%s Index check skipped: the site does not "
                             "allow indexing of this file." % stamp))
-                raw.append((row_no, cols["last"], stamp))
+                ue.append((row_no, cols["last"], stamp))
             continue
 
         bing, ddg = checker(url)
@@ -706,7 +706,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             report["waiting"] += 1
             report["waiting_rows"].append({"url": url, "reason": "Search sources disagreed."})
             raw.append((row_no, cols["note"], "%s Index check: conflicting search results — will re-check." % stamp))
-            raw.append((row_no, cols["last"], stamp))
+            ue.append((row_no, cols["last"], stamp))
             action = "CONFLICT bing=%s ddg=%s, no status change" % (bing, ddg)
         elif found:
             n = len(found)
@@ -716,7 +716,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             ue.append((row_no, cols["index"], "Indexed"))
             raw.append((row_no, cols["note"], "%s Indexed — confirmed in web search (%s)."
                         % (stamp, "2 sources" if n == 2 else "1 source; other source unavailable")))
-            raw.append((row_no, cols["last"], stamp))
+            ue.append((row_no, cols["last"], stamp))
             action = "INDEXED bing=%s ddg=%s" % (bing, ddg)
         elif missing:
             created_raw = row[cols["date"]].strip() if cols.get("date") is not None else ""
@@ -735,7 +735,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 raw.append((row_no, cols["note"], "%s Non-indexed — still not found in web search "
                             "(Bing, DuckDuckGo). It will be re-checked every 7 days until it is indexed.%s%s"
                             % (stamp, bseg_txt, suffix)))
-                raw.append((row_no, cols["last"], stamp))
+                ue.append((row_no, cols["last"], stamp))
                 action = "STILL NON-INDEXED bing=%s ddg=%s" % (bing, ddg)
             else:
                 # The script records its check and waits: the browser
@@ -750,7 +750,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 raw.append((row_no, cols["note"], "%s Not found in web search (Bing, DuckDuckGo) — "
                             "waiting for the browser (Google) check; will re-check.%s%s"
                             % (stamp, bseg_txt, suffix)))
-                raw.append((row_no, cols["last"], stamp))
+                ue.append((row_no, cols["last"], stamp))
                 action = "NOT FOUND — recorded, browser check next bing=%s ddg=%s" % (bing, ddg)
         else:  # both sources ERROR - nothing is decided, retry on a later run
             stats["error_retry"] += 1
@@ -765,7 +765,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
     if dry_run:
         print("DRY RUN: nothing was written. Would change %d Index status cells." % len(ue))
     else:
-        write_cells(ws, ue, "USER_ENTERED")  # the Index status dropdown values
+        write_cells(ws, ue, "USER_ENTERED")  # Index status dropdown values, and the date so it parses as a real date (matching the extension)
         write_cells(ws, raw, "RAW")
     print("[%s] summary: %s" % (cfg["tab"], dict(stats)))
     return {"stats": dict(stats), "ue": ue, "raw": raw, "cols": cols, "report": report}
