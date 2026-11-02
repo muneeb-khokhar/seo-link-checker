@@ -40,6 +40,9 @@ Rules
   fetched in ONE batch. A host the source cannot answer for (free limit,
   error) keeps whatever values the sheet already has - a metric cell is
   only ever written with a real, plausible value (0-100), never a guess.
+  A row whose DA or SS cell is still empty is retried on EVERY run until
+  it is filled, even when its live check is not due; if the batch cap
+  (50 hosts) forces a choice, those empty-cell hosts go first.
   This makes DA and SS the seventh and eighth columns this script writes;
   every other field rule is unchanged.
 - Indexed links are never re-checked for indexing here (indexing is phase 2).
@@ -1097,6 +1100,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
     stats = Counter()
     report = {"tab": ws.title, "checked": 0, "live": 0, "gone": 0, "manual": 0, "retry": 0,
               "new_live": [], "new_gone": [], "manual_rows": [],
+              "metrics_pending_hosts": 0,
               "metrics": {"hosts_attempted": 0, "da_filled": 0, "ss_filled": 0, "failed_hosts": []}}
     metric_rows = []  # (row_number, host) for every row this run actually checks
     started = time.time()
@@ -1210,17 +1214,57 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
         print("row %d | %s | %s | %s%s" % (row_no, kind.upper(), url[:70], note,
                                            (" | " + ", ".join(meta_bits)) if meta_bits else ""))
 
-    # Domain metrics for the rows checked above: ONE batched fetch for all
-    # of the run's hosts, then a write per row - but only for values the
-    # source really returned. A failed or limit-reached host keeps the
-    # values the sheet already has. (In a dry run the fetch still happens
-    # and the would-be values are printed; nothing is written.)
+    # Domain metrics: ONE batched fetch, then a write per row - but only
+    # for values the source really returned. A failed or limit-reached
+    # host keeps the values the sheet already has. (In a dry run the fetch
+    # still happens and the would-be values are printed; nothing is
+    # written.)
+    #
+    # Which hosts: (a) every row whose DA or SS cell is still empty - the
+    # pending debt - is retried on EVERY run until it is filled, whether
+    # or not its live check is due; (b) the hosts of the rows this run
+    # actually live-checked (their regular refresh). Ordering when the
+    # union passes the source's 50-host batch cap: the empty-cell hosts
+    # go FIRST and the rest wait for the next run - pending debt always
+    # outranks a refresh.
     metrics = report["metrics"]
-    if metric_rows and (cols["da"] is not None or cols["ss"] is not None):
-        hosts = []
-        for _rn, h in metric_rows:
-            if h and h not in hosts:
-                hosts.append(h)
+    if cols["da"] is not None or cols["ss"] is not None:
+        pending_rows = []  # (row_number, host) with an empty DA or SS cell
+        for r_i in range(hdr_i + 1, len(rows)):
+            rw = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
+            u = rw[cols["url"]].strip()
+            if not u.lower().startswith(("http://", "https://")):
+                continue
+            if norm_status(rw[cols["status"]]).lower() in ("pitched", "rejected"):
+                continue
+            da_empty = (cols["da"] is not None
+                        and not str(rw[cols["da"]]).strip())
+            ss_empty = (cols["ss"] is not None
+                        and not str(rw[cols["ss"]]).strip())
+            if da_empty or ss_empty:
+                h = host_of(u)
+                if h:
+                    pending_rows.append((r_i + 1, h))
+
+        ordered_hosts, seen_h = [], set()
+        for _rn, h in pending_rows + metric_rows:
+            if h and h not in seen_h:
+                seen_h.add(h)
+                ordered_hosts.append(h)
+        hosts = ordered_hosts[:50]
+        host_set = set(hosts)
+        pending_hosts = {h for _rn, h in pending_rows}
+        report["metrics_pending_hosts"] = sum(
+            1 for h in hosts if h in pending_hosts)
+
+        # Rows that may receive values: pending rows first, then the rows
+        # checked this run; a row appears once even if it is in both.
+        write_rows, seen_r = [], set()
+        for rn, h in pending_rows + metric_rows:
+            if h in host_set and (rn, h) not in seen_r:
+                seen_r.add((rn, h))
+                write_rows.append((rn, h))
+
         if hosts:
             metrics["hosts_attempted"] = len(hosts)
             fetcher = metrics_fetcher if metrics_fetcher is not None else fetch_dapa_metrics
@@ -1229,7 +1273,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=1500,
             except Exception:
                 found = {}
             served = set()
-            for row_no, h in metric_rows:
+            for row_no, h in write_rows:
                 entry = found.get(h)
                 if not entry:
                     continue
