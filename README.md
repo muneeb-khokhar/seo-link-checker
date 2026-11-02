@@ -48,6 +48,8 @@ The columns must already exist: **Index status**, **Last index check**, **Auto i
 
 At the end of every run the script builds a **PDF report** and emails it (provided the sheet could be read): a plain-language summary of that run (how many pages were checked, how many Live, how many 404, how many are waiting on a manual check, how many newly became Indexed / Non-indexed) and a complete table of the **current status of all backlinks** — not only the rows that changed in that run.
 
+The same single PDF also reports the **browser extension's** work, in its own section **"Browser extension checks (in your Chrome)"**: every row whose latest sheet note carries the extension's "(checked in your browser)" marker and is dated today or yesterday, with its row number, link/index status and the note itself, opened by a one-line count of what it confirmed. If the extension checked nothing since the last report, the section says so plainly — it is never left out. The section ends with a DA/SS coverage line ("DA/SS is filled for X of Y rows"); the sheet does not record which checker filled a DA/SS cell, so the line never credits one of them.
+
 The email is sent only when all three secrets are set (see Setup below). The recipient's email address is **never printed** anywhere in the PDF or the email text.
 
 **To change the report email address:** in the repo go to **Settings > Secrets and variables > Actions**, **Edit** the `REPORT_EMAIL_TO` secret and enter the new address. No code change is needed; from the next run the report goes to the new address.
