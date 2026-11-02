@@ -287,7 +287,8 @@ def _fresh_notes(row, fresh, want_browser):
     Attribution is per note, not per row: a note is the extension's when it
     carries the "(checked in your browser)" marker, and the script's when
     it does not. A note qualifies when its leading date is in `fresh` (the
-    run date or the day before). Returns [("Live check", note), ...].
+    day before, the day of, or the day after the run date). Returns
+    [("Live check", note), ...].
     """
     notes = []
     for label, key in (("Live check", "check_note"), ("Index check", "index_note")):
@@ -332,14 +333,16 @@ def script_report(rows, run_date):
 
     Pure function - the mirror of extension_report. A row belongs to the
     section when its latest check note or index note does NOT carry the
-    extension's browser marker AND that note's leading date is the run
-    date or the day before (the report runs daily, so that window is
-    "since the last report"). A row can appear in both sections when its
-    two notes come from different checkers.
+    extension's browser marker AND that note's leading date falls in the
+    three-day window around the run date (the report runs daily, so that
+    window is "since the last report"; the day ahead is there because the
+    extension stamps its notes with the user's local date, which can run
+    one day ahead of the runner's UTC date). A row can appear in both
+    sections when its two notes come from different checkers.
     """
     if isinstance(run_date, str):
         run_date = date.fromisoformat(run_date)
-    fresh = {run_date, run_date - timedelta(days=1)}
+    fresh = {run_date - timedelta(days=1), run_date, run_date + timedelta(days=1)}
     entries = _section_entries(rows, fresh, False)
     if not entries:
         summary = "The script has not checked any rows since the last report."
@@ -355,8 +358,11 @@ def extension_report(rows, run_date):
 
     Pure function. A row belongs to the section when its latest check note
     or index note carries the extension's "(checked in your browser)"
-    marker AND that note's leading date is the run date or the day before
-    (the report runs daily, so that window is "since the last report").
+    marker AND that note's leading date falls in the three-day window
+    around the run date (the report runs daily, so that window is "since
+    the last report"; the day ahead is there because the extension stamps
+    its notes with the user's local date - Asia/Karachi - which runs one
+    day ahead of the runner's UTC date in the early hours).
     The summary counts are read from the rows themselves - nothing is
     guessed. DA/SS coverage counts a row only when BOTH values are filled;
     the sheet does not record which checker filled a cell, so the line
@@ -364,7 +370,7 @@ def extension_report(rows, run_date):
     """
     if isinstance(run_date, str):
         run_date = date.fromisoformat(run_date)
-    fresh = {run_date, run_date - timedelta(days=1)}
+    fresh = {run_date - timedelta(days=1), run_date, run_date + timedelta(days=1)}
     entries = _section_entries(rows, fresh, True)
     filled = sum(1 for r in rows
                  if (r.get("da") or "").strip() and (r.get("ss") or "").strip())
