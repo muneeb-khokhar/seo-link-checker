@@ -672,7 +672,14 @@ def next_page_url(html, base_url, visited):
 def comment_search(url, key, hosts, max_pages=10):
     """Walk the thread page by page (following next-page links) until
     the owner's comment is found. Returns (found, link_found, nofollow,
-    pages_seen), or None when no page could be fetched at all."""
+    pages_seen), or None when no page could be fetched at all.
+
+    The walk reads fetched HTML first. When that does not find the
+    comment, one browser pass runs (comment_browser_search): threads
+    whose replies only appear in a real browser - JavaScript rendering,
+    infinite scroll - get their chance before the comment counts as
+    missing. A browser pass that cannot load any page changes nothing:
+    the fetched walk's result stands exactly as it was."""
     visited = set()
     current = url
     seen_any = False
@@ -688,9 +695,107 @@ def comment_search(url, key, hosts, max_pages=10):
         if found:
             return True, link, nf, len(visited)
         current = next_page_url(r.text, r.url or current, visited)
+    result = (False, False, False, len(visited)) if seen_any else None
+    browser_result = comment_browser_search(url, key, hosts, max_pages)
+    if browser_result is None:
+        return result
+    if browser_result[0] or result is None:
+        return browser_result
+    return False, False, False, max(result[3], browser_result[3])
+
+
+_HEIGHT_JS = ("() => Math.max(document.body ? document.body.scrollHeight : 0, "
+              "document.documentElement ? document.documentElement.scrollHeight : 0)")
+_SCROLL_JS = "() => window.scrollTo(0, document.body ? document.body.scrollHeight : 0)"
+
+
+def _browser_scroll_to_end(page):
+    """Scroll a rendered page to its very end, again and again, so
+    replies that only appear while scrolling (infinite scroll, lazy
+    loading) are loaded too. Stops when the page height is unchanged
+    across two measurements in a row, or after 40 scrolls."""
+    prev = None
+    unchanged = 0
+    for _ in range(40):
+        try:
+            page.evaluate(_SCROLL_JS)
+            page.wait_for_timeout(800)
+            height = page.evaluate(_HEIGHT_JS)
+        except Exception:
+            return
+        if prev is not None and height == prev:
+            unchanged += 1
+            if unchanged >= 2:
+                return
+        else:
+            unchanged = 0
+        prev = height
+
+
+def comment_browser_search(url, key, hosts, max_pages=10):
+    """The comment search in a real browser, for threads a plain fetch
+    cannot read fully: each page is scrolled to its very end before it
+    is read, and next-page links are followed, up to max_pages pages.
+
+    Returns the same shape as the fetched walk - (found, link_found,
+    nofollow, pages_seen) - or None when no page could be loaded at
+    all (no browser, blocked, challenge page, error): a browser
+    failure is never a verdict about the comment."""
+    if not BROWSER_FALLBACK:
+        return None
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        return None
+    visited = set()
+    current = url
+    seen_any = False
+    pages = 0
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                ctx_kwargs = {"user_agent": UA, "locale": "en-US"}
+                proxy = _proxy_config()
+                if proxy:
+                    ctx_kwargs["proxy"] = proxy
+                ctx = browser.new_context(**ctx_kwargs)
+                page = ctx.new_page()
+                while current and current not in visited and pages < max_pages:
+                    visited.add(current)
+                    try:
+                        resp = page.goto(current, wait_until="domcontentloaded", timeout=30000)
+                    except Exception:
+                        break
+                    status = resp.status if resp is not None else 200
+                    if not (200 <= status < 300):
+                        break
+                    try:
+                        page.wait_for_load_state("networkidle", timeout=8000)
+                    except Exception:
+                        pass
+                    _browser_scroll_to_end(page)
+                    try:
+                        html = page.content()
+                    except Exception:
+                        break
+                    final = page.url
+                    low = html.lower()
+                    if "cdn-cgi/challenge" in low or ("just a moment" in low and "cloudflare" in low):
+                        break
+                    seen_any = True
+                    pages += 1
+                    found, link, nf = find_comment_by_text(html, final or current, key, hosts)
+                    if found:
+                        return True, link, nf, pages
+                    current = next_page_url(html, final or current, visited)
+            finally:
+                browser.close()
+    except Exception:
+        return None
     if not seen_any:
         return None
-    return False, False, False, len(visited)
+    return False, False, False, pages
 
 
 def forum_verdict_from_html(html, final_url, target, via_browser=False):
@@ -946,9 +1051,10 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     Community rows, whose link may sit in the owner's own post (a normal
     link) or in their comment (then the comment rule decides).
     comment_mode=True when the Target cell holds the owner's comment
-    TEXT instead of a URL (Forum / Community comment rows): the comment
-    is found by its words across every page of the thread; finding it
-    settles Live, and a link inside it settles the Index status."""
+    TEXT instead of a URL (the Target cell decides, whatever the row's
+    Type says): the comment is found by its words across every page of
+    the thread; finding it settles Live, and a link inside it settles
+    the Index status."""
     if url.lower().split("?")[0].split("#")[0].endswith(".pdf"):
         verdict = pdf_verdict(url, target)
         if verdict is not None:
@@ -1488,10 +1594,12 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
 
         row_type = row[cols["type"]].strip().lower() if cols.get("type") is not None else ""
         target_cell = row[cols["target"]]
-        # Comment rows (Forum, or a Community comment) carry the owner's
-        # comment TEXT in the Target cell instead of a URL.
-        comment_mode = (row_type in ("forum", "community")
-                        and bool(target_cell.strip())
+        # Comment rows carry the owner's comment TEXT in the Target
+        # cell instead of a URL. Detection works both ways - the
+        # Forum/Community types, and the Target cell itself: whatever
+        # the Type column says, pasted text (not a bare URL) makes the
+        # row a comment row, and a bare URL never does.
+        comment_mode = (bool(target_cell.strip())
                         and not target_cell.strip().lower().startswith(("http://", "https://")))
         hosts = brand_hosts(row[cols["project"]] if cols.get("project") is not None else "",
                             target_cell) if comment_mode else None
@@ -1520,11 +1628,14 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                 report["new_live"].append({"url": url, "note": note})
             if status_now == "404" and index_now == "Non-indexed":
                 status_cells.append((row_no, cols["index"], "Pending"))
-            if result.get("comment"):
+            if result.get("comment") and row_type != "social bookmarking":
                 # A comment backlink (Forum, or a Community comment) is
                 # confirmed by the comment link itself - the same
                 # evidence sets the Index status (owner's rule,
                 # 2026-11-01); no search round applies to these rows.
+                # Social Bookmarking rows are the exception: indexing is
+                # off for that type, so their comment verdict settles
+                # the Live status only and writes no Index status.
                 if index_now != "Indexed":
                     status_cells.append((row_no, cols["index"], "Indexed"))
                 if cols.get("idx_note") is not None:
@@ -1532,10 +1643,12 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                                       "was found on the page." % today.isoformat()))
                 if cols.get("idx_checked") is not None:
                     status_cells.append((row_no, cols["idx_checked"], today.isoformat()))
-            if result.get("comment_found"):
+            if result.get("comment_found") and row_type != "social bookmarking":
                 # The owner's comment itself is on the page (so the row
                 # is Live), but it carries no link - the Index status is
-                # Non-indexed (owner's rule, 2026-11-01).
+                # Non-indexed (owner's rule, 2026-11-01). Social
+                # Bookmarking rows write no Index status (indexing is
+                # off for that type, as above).
                 if index_now != "Non-indexed":
                     status_cells.append((row_no, cols["index"], "Non-indexed"))
                 if cols.get("idx_note") is not None:
