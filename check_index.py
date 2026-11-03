@@ -245,12 +245,15 @@ def slug_phrase(url):
 def anchor_phrase(raw):
     """Quotable phrase from the sheet's Keyword/anchor cell — the third
     site: phrase. An anchor that is itself a URL or a bare domain (a
-    naked-URL anchor) is not a phrase and never becomes one."""
+    naked-URL anchor) still yields a phrase, derived from that URL:
+    its slug phrase when the URL has one, otherwise its bare host.
+    Only a value that cannot be parsed as a URL at all yields ''."""
     t = re.sub(r'["“”]', "", raw or "")
     t = re.sub(r"\s+", " ", t).strip()
     if "://" in t or t.lower().startswith("www.") or \
             re.match(r"^[\w-]+(\.[\w-]+)+(/\S*)?$", t):
-        return ""
+        url = t if "://" in t else "https://" + t
+        return slug_phrase(url) or bare_host(url)
     return t[:120] if _phrase_ok(t) else ""
 
 
