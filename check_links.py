@@ -331,8 +331,9 @@ def analyse_html(html, final_url, target, via_browser=False):
     A link counts only when it points at the target page - same host
     and same path; a link to a different page of the same site is not
     the backlink. Returns a 'live' verdict dict (with title / noindex
-    / canonical facts attached for the log), or None when no such link
-    can be confirmed.
+    / canonical facts attached for the log), a 'gone' verdict when the
+    page is the site's own "404 not found" error page served with a
+    200, or None when no such link can be confirmed.
     """
     meta = page_meta(html)
     want = target_parts(target)
@@ -352,6 +353,13 @@ def analyse_html(html, final_url, target, via_browser=False):
     found, nofollow = find_target_link(html, final_url, want)
     if found:
         return dict({"result": "live", "note": "Link found" + (" (nofollow)" if nofollow else "") + suffix + "."}, **meta)
+    title = (meta.get("title") or "").lower()
+    if "404" in title and ("not found" in title or "page not found" in title):
+        # Soft 404: the server answered 200, but the page is the site's
+        # own error page - its title says so plainly. The link search
+        # above has already run, so a page that does link to the target
+        # still returns live.
+        return dict({"result": "gone", "note": "The page is gone (404)."}, **meta)
     return None
 
 
@@ -737,11 +745,12 @@ def reader_verdict(url, target, forum=False):
     """Last step of the fetch ladder: load the page through a public reader
     service (r.jina.ai), which returns the page as Markdown text.
 
-    Returns a 'live' or 'manual' verdict dict, or None when the service is
-    unavailable (blocked, error, timeout). An unavailable source is never
-    treated as a verdict about the page. A reader page is flat text - it
-    has no comment structure - so for a Forum row it can never confirm
-    the comment link; the row stays manual for the browser extension.
+    Returns a 'live', 'manual' or 'gone' verdict dict, or None when the
+    service is unavailable (blocked, error, timeout). An unavailable
+    source is never treated as a verdict about the page. A reader page
+    is flat text - it has no comment structure - so for a Forum row it
+    can never confirm the comment link; the row stays manual for the
+    browser extension.
 
     A link in the text counts only when it names the target page itself
     (same host and same path). When the text links to the target's
@@ -757,8 +766,22 @@ def reader_verdict(url, target, forum=False):
         return None
     if r is None or r.status_code != 200:
         return None
+    text = r.text or ""
+    # The reader passes the target page's own HTTP status through in
+    # its header lines when the page itself is an error page (a
+    # "Warning: Target URL returned error 404: Not Found" line, and a
+    # "Title: 404 Not Found" line). That is a confirmed dead page, not
+    # an unconfirmed one: the row is gone.
+    m_err = re.search(r"Target URL returned error (404|410)", text)
+    if m_err:
+        return {"result": "gone", "note": "The page is gone (%s)." % m_err.group(1)}
+    for line in text.splitlines():
+        if line.startswith("Title:"):
+            if "404" in line:
+                return {"result": "gone", "note": "The page is gone (404)."}
+            break
     mismatch = None
-    for m in _MD_URL.finditer(r.text or ""):
+    for m in _MD_URL.finditer(text):
         u = m.group(0).rstrip(".,;:")
         if _is_target_link(u, want):
             if forum:
