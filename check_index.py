@@ -687,6 +687,15 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                (cn_col is not None and "comment link found" in row[cn_col].lower()):
                 stats["skipped_type"] += 1
                 continue
+        # A comment row of any other type: phase 1 detects comment rows
+        # by the Target cell as well as by Type, so a row of any type
+        # whose Target cell holds the owner's comment TEXT (not a bare
+        # URL) is a comment row - its index status follows the comment
+        # evidence, never search, exactly like the rows above.
+        tgt = row[tgt_col].strip() if tgt_col is not None else ""
+        if tgt and not tgt.lower().startswith(("http://", "https://")):
+            stats["skipped_type"] += 1
+            continue
 
         last = parse_date(row[cols["last"]])
         daily = any(m in note_now.lower() for m in RECHECK_MARKERS)
