@@ -10,6 +10,13 @@ Rules
   itself - the same page the sheet names, not just the same site. A
   link to a different page of the target's site does not count; when a
   page carries such a link, the note says where its link really goes.
+- Page content was obtained (fetched, rendered, read through the
+  reader service, or a PDF that was downloaded and read) but the
+  target link is not on it (owner's rule, 2026-11-03)               -> Link status = Live
+  with the same explanatory note as before: the page itself is live,
+  so the row takes part in the index checks like any other Live row
+  (the Live -> Index Pending pairing below applies). Only a page no
+  method could see at all stays without a status, note only.
 - HTTP 404 or 410                                                    -> Link status = 404
                                                                         Index status = Non-indexed
 - 404 link that is Live again and Index status is Non-indexed         -> Index status = Pending
@@ -22,14 +29,17 @@ Rules
   gives such a file no Index status at all, only its skip note).
 - A page that blocks the plain fetch (401/403/451) or whose link cannot be
   confirmed in the plain HTML is retried once in a real Chromium browser
-  (Playwright), and after that once through a public reader service. If no
-  method can confirm the link, the verdict stays manual - a blocked page is
-  never guessed Live. A bot-check / challenge page is never solved or
-  bypassed; it just means the verdict stays manual.
+  (Playwright), and after that once through a public reader service. If a
+  method did obtain the page's content, the page-alive rule above decides
+  (Live with the explanatory note when the link is missing). The verdict
+  stays manual only when no method could see the page at all - a page
+  that was never seen is never guessed Live. A bot-check / challenge
+  page is never solved or bypassed; it just means the verdict stays
+  manual.
 - Rows whose last verdict was unconfirmed (the Auto check note says
   "Manual check" or "Check by hand") are due again on EVERY run until they
   get a confirmed verdict (Live or 404). Confirmed rows keep the 7-day rule.
-- Anything else (timeout, PDF ...)                                    -> status is NOT changed,
+- Anything else (timeout, a PDF that could not be read ...)          -> status is NOT changed,
                                                                         a note is written in "Auto check note"
 - Rows with status Pitched or Rejected, or without a URL, are skipped.
   A Pitched row has no live placement to check yet - the pitch has been
@@ -805,8 +815,12 @@ def reader_verdict(url, target, forum=False):
     if mismatch:
         note += " " + mismatch_sentence(mismatch, target)
     note += " It will be retried automatically."
+    # The reader did obtain the page's content, so the backlink page
+    # is live even though its text carries no target link (owner's
+    # rule, 2026-11-03: a live page takes the Live status and joins
+    # the index checks; the note above still says what is missing).
     return {
-        "result": "manual",
+        "result": "live",
         "note": note,
     }
 
@@ -875,8 +889,12 @@ def pdf_verdict(url, target):
     if mismatch:
         note += " " + mismatch_sentence(mismatch, target)
     note += " Manual check: it will be retried automatically."
+    # The file itself was downloaded and read, so the backlink page is
+    # live even though the target link is not inside it (owner's rule,
+    # 2026-11-03: a live page takes the Live status and joins the
+    # index checks; the note above still says what is missing).
     return {
-        "result": "manual",
+        "result": "live",
         "note": note,
     }
 
@@ -1013,7 +1031,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
 
     # The plain HTML has no confirmable link - the page may be built by
     # JavaScript, so give a real browser one try, then the reader service,
-    # before calling it manual.
+    # before settling the row from the page that was read.
     verdict = browser_verdict(url, target, community=community)
     if verdict is not None and verdict["result"] == "live" and verdict["note"].startswith("Comment link found"):
         verdict["comment"] = True
@@ -1028,15 +1046,19 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     t_host = target_host(target)
     mismatch = find_mismatch_link(r.text, r.url, target)
     extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
+    # The page itself was fetched and read - it is live, even though
+    # no way found the target link on it (owner's rule, 2026-11-03: a
+    # live page takes the Live status and joins the index checks; the
+    # notes below still say plainly that the link is missing).
     if t_host and t_host in r.text.lower():
         return dict({
-            "result": "manual",
+            "result": "live",
             "note": "Page opens and mentions your domain, but there is no clickable link "
                     "to %s on it. The link needs to be added to the page for this "
                     "backlink to count.%s It will be retried automatically." % (target, extra),
         }, **meta)
     return dict({
-        "result": "manual",
+        "result": "live",
         "note": "Page opens, but no link to %s was found on it (checked in every "
                 "way). If the post was published, its link is missing and needs "
                 "to be added to the post.%s It will be retried automatically." % (target, extra),
