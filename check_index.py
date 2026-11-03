@@ -225,26 +225,54 @@ def title_phrase(title):
     return t[:120] if _phrase_ok(t) else ""
 
 
+def _is_id_like_token(tok):
+    """True when a slug token is an ID, not a word: pure digits, a
+    letter-and-digit hash of 6+ characters ('6ae8677180468',
+    'd1b6c2444021'), or a token with capitals past its first letter —
+    the random mixed case of generated IDs ('KdBw', 'XbLEUSnLL',
+    'L7cxFHN6Y9'). Plain slug words are all lowercase, and a title-case
+    word carries its capital only at the front, so neither is mistaken
+    for an ID."""
+    if not re.fullmatch(r"[A-Za-z0-9]+", tok or ""):
+        return False
+    if re.fullmatch(r"\d+", tok):
+        return True
+    if any(c.isdigit() for c in tok) and len(tok) >= 6:
+        return True
+    return any("A" <= c <= "Z" for c in tok[1:])
+
+
 def slug_phrase(url):
     """Quotable phrase from the URL slug itself — on article/guide URLs
-    the slug carries the title words, often plus a unique id."""
+    the slug carries the title words, often plus a unique id at the
+    end. Trailing ID tokens are stripped first, the remaining words
+    stay whole and in order (never a first-words-plus-last-word
+    splice), and fewer than two remaining words yield '' — a slug that
+    is only an ID ('XbLEUSnLL', 'L7cxFHN6Y9') is no phrase at all."""
     parts = [p for p in urlparse(url or "").path.split("/") if p]
     if not parts:
         return ""
     seg = re.sub(r"\.[a-z0-9]+$", "", parts[-1], flags=re.I)
     seg = re.sub(r"[-_]+", " ", unquote(seg))
     seg = re.sub(r"\s+", " ", seg).strip()
-    if not _phrase_ok(seg):
+    if not seg:
         return ""
     words = seg.split(" ")
-    if len(words) > 10:
-        seg = " ".join(words[:9] + [words[-1]])
-    return seg[:120]
+    while words and _is_id_like_token(words[-1]):
+        words.pop()
+    if len(words) < 2:
+        return ""
+    phrase = " ".join(words)
+    if not _phrase_ok(phrase):
+        return ""
+    return phrase[:120]
 
 
 def anchor_phrase(raw):
     """Quotable phrase from the sheet's Keyword/anchor cell — the third
-    site: phrase. An anchor that is itself a URL or a bare domain (a
+    site: phrase. A plain anchor is used exactly as written, however
+    short ('BPO', 'SEO'): it is the owner's own keyword, so no length
+    cutoff drops it. An anchor that is itself a URL or a bare domain (a
     naked-URL anchor) still yields a phrase, derived from that URL:
     its slug phrase when the URL has one, otherwise its bare host.
     Only a value that cannot be parsed as a URL at all yields ''."""
@@ -254,7 +282,7 @@ def anchor_phrase(raw):
             re.match(r"^[\w-]+(\.[\w-]+)+(/\S*)?$", t):
         url = t if "://" in t else "https://" + t
         return slug_phrase(url) or bare_host(url)
-    return t[:120] if _phrase_ok(t) else ""
+    return t[:120]
 
 
 def _phrase_ok(phrase):
@@ -552,8 +580,9 @@ def search_evidence(url, keyword=""):
     """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises.
     Two ways per engine: the exact URL as the query first; only when
     that does not find the page, site:bare-domain with a quoted phrase
-    (the page title when it can be read, the URL slug, and the sheet's
-    Keyword/anchor), still matching the exact URL among the results."""
+    (the page title when it can be read, then the sheet's Keyword/anchor,
+    with the URL slug only as a fallback when neither yields a phrase),
+    still matching the exact URL among the results."""
     bing = bing_search(url)
     ddg = ddg_search(url)
     if bing == FOUND and ddg == FOUND:
@@ -562,12 +591,13 @@ def search_evidence(url, keyword=""):
     tp = title_phrase(fetch_title(url))
     if tp:
         phrases.append(tp)
-    sp = slug_phrase(url)
-    if sp and sp != tp:
-        phrases.append(sp)
     ap = anchor_phrase(keyword)
     if ap and ap not in phrases:
         phrases.append(ap)
+    if not phrases:
+        sp = slug_phrase(url)
+        if sp:
+            phrases.append(sp)
     if phrases:
         if bing != FOUND:
             bing = _second_way(bing_site_search, url, phrases, bing)
