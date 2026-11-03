@@ -242,6 +242,18 @@ def slug_phrase(url):
     return seg[:120]
 
 
+def anchor_phrase(raw):
+    """Quotable phrase from the sheet's Keyword/anchor cell — the third
+    site: phrase. An anchor that is itself a URL or a bare domain (a
+    naked-URL anchor) is not a phrase and never becomes one."""
+    t = re.sub(r'["“”]', "", raw or "")
+    t = re.sub(r"\s+", " ", t).strip()
+    if "://" in t or t.lower().startswith("www.") or \
+            re.match(r"^[\w-]+(\.[\w-]+)+(/\S*)?$", t):
+        return ""
+    return t[:120] if _phrase_ok(t) else ""
+
+
 def _phrase_ok(phrase):
     """A phrase is usable when it is long enough to be specific: at
     least 8 characters, or at least two words totalling 5+."""
@@ -533,12 +545,12 @@ def page_explainer(url, created_raw=""):
     return out
 
 
-def search_evidence(url):
+def search_evidence(url, keyword=""):
     """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises.
     Two ways per engine: the exact URL as the query first; only when
     that does not find the page, site:bare-domain with a quoted phrase
-    (the page title when it can be read, else the URL slug), still
-    matching the exact URL among the results."""
+    (the page title when it can be read, the URL slug, and the sheet's
+    Keyword/anchor), still matching the exact URL among the results."""
     bing = bing_search(url)
     ddg = ddg_search(url)
     if bing == FOUND and ddg == FOUND:
@@ -550,6 +562,9 @@ def search_evidence(url):
     sp = slug_phrase(url)
     if sp and sp != tp:
         phrases.append(sp)
+    ap = anchor_phrase(keyword)
+    if ap and ap not in phrases:
+        phrases.append(ap)
     if phrases:
         if bing != FOUND:
             bing = _second_way(bing_site_search, url, phrases, bing)
@@ -618,6 +633,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
     t_col = find_col(rows[hdr_i], "Type")
     cn_col = find_col(rows[hdr_i], "Auto check note")
     tgt_col = find_col(rows[hdr_i], "Target page")
+    kw_col = find_col(rows[hdr_i], "Keyword")
     last_i = find_col(rows[hdr_i], "Last index check")
     note_i = find_col(rows[hdr_i], "Auto index note")
     if last_i is None or note_i is None:
@@ -647,6 +663,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
         status_now = norm_status(row[cols["status"]])
         index_now = row[cols["index"]].strip()
         note_now = row[cols["note"]].strip()
+        keyword = row[kw_col].strip() if kw_col is not None else ""
         eligible = status_now.lower() == cfg["ok"].lower()
         if not eligible or index_now.lower() == "indexed":
             continue  # Indexed rows are never checked again; others are phase 1's job
@@ -699,7 +716,13 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 ue.append((row_no, cols["last"], stamp))
             continue
 
-        bing, ddg = checker(url)
+        # With a Keyword/anchor on the row it rides along: the real
+        # checker turns it into a third site: phrase. Without one the
+        # checker is called exactly as before.
+        if keyword:
+            bing, ddg = checker(url, keyword)
+        else:
+            bing, ddg = checker(url)
         time.sleep(pause)
         report["checked"] += 1
         found = [s for s in (bing, ddg) if s == FOUND]
