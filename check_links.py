@@ -713,9 +713,42 @@ def forum_verdict_from_html(html, final_url, target, via_browser=False):
     return None
 
 
+def _seen_no_link_verdict(html, final_url, target):
+    """The browser rendered the page and read it, but no link to the
+    target page is on it: a 'seen_no_link' verdict. That is not a final
+    answer - check_link remembers it, lets the reader service have its
+    say first (its text copy can catch a link a render missed), and
+    settles the row from this only when the reader has nothing. The
+    note mirrors the seen-no-link notes of check_link's final block,
+    with the browser named as the way the page was read; it does not
+    claim the page was checked in every way."""
+    meta = page_meta(html)
+    mismatch = find_mismatch_link(html, final_url, target)
+    extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
+    t_host = target_host(target)
+    if t_host and t_host in (html or "").lower():
+        return dict({
+            "result": "seen_no_link",
+            "note": "Page opens and mentions your domain, but there is no clickable link "
+                    "to %s on it (checked in a real browser). The link needs to be added "
+                    "to the page for this backlink to count.%s It will be retried "
+                    "automatically." % (target, extra),
+        }, **meta)
+    return dict({
+        "result": "seen_no_link",
+        "note": "Page opens, but no link to %s was found on it (checked in a real "
+                "browser). If the post was published, its link is missing and needs "
+                "to be added to the post.%s It will be retried automatically."
+                % (target, extra),
+    }, **meta)
+
+
 def browser_verdict(url, target, forum=False, community=False):
     """Verdict from a real-browser visit, or None when the browser could not
-    produce a trustworthy answer either (blocked, challenge, error)."""
+    produce a trustworthy answer either (blocked, challenge, error). A page
+    that rendered and was read but carries no target link returns a
+    'seen_no_link' verdict instead of None, so the caller can tell
+    'seen, no link' apart from 'never seen'."""
     status, final, html = fetch_with_browser(url)
     if status is None or status == -1:
         return None
@@ -744,8 +777,14 @@ def browser_verdict(url, target, forum=False, community=False):
         verdict = forum_verdict_from_html(html, final, target, via_browser=True)
         if verdict is not None and verdict["result"] == "live":
             return verdict
-        return analyse_html(html, final, target, via_browser=True)
-    return analyse_html(html, final, target, via_browser=True)
+        verdict = analyse_html(html, final, target, via_browser=True)
+        if verdict is not None:
+            return verdict
+        return _seen_no_link_verdict(html, final, target)
+    verdict = analyse_html(html, final, target, via_browser=True)
+    if verdict is not None:
+        return verdict
+    return _seen_no_link_verdict(html, final, target)
 
 
 _MD_URL = re.compile(r"https?://[^\s\)\]\"'<>|]+")
@@ -966,7 +1005,15 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     if code in (404, 410):
         return {"result": "gone", "note": "The page is gone (%d)." % code}
     if code in BLOCKED_CODES:
+        seen_no_link = None
         verdict = browser_verdict(url, target, forum=forum, community=community)
+        if verdict is not None and verdict["result"] == "seen_no_link":
+            # The browser did read the page: it is live, it just has no
+            # target link on it. Remember that and let the reader have
+            # its turn anyway - its text copy can catch a link the
+            # render missed, and any reader verdict wins.
+            seen_no_link = verdict
+            verdict = None
         if verdict is not None:
             if verdict["result"] == "live" and verdict["note"].startswith("Comment link found"):
                 verdict["comment"] = True
@@ -974,6 +1021,12 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
         verdict = reader_verdict(url, target, forum=forum)
         if verdict is not None:
             return verdict
+        if seen_no_link is not None:
+            # The reader has nothing either, but the page WAS seen in
+            # the browser: a live page with the link missing takes the
+            # Live status (owner's page-alive rule), not the
+            # could-not-be-confirmed note below.
+            return {"result": "live", "note": seen_no_link["note"]}
         return {
             "result": "manual",
             "note": "The site blocked the automatic check (HTTP %d). Manual check: the page "
@@ -1033,6 +1086,12 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     # JavaScript, so give a real browser one try, then the reader service,
     # before settling the row from the page that was read.
     verdict = browser_verdict(url, target, community=community)
+    if verdict is not None and verdict["result"] == "seen_no_link":
+        # The page itself was fetched and read above, so a browser
+        # 'seen, no link' adds nothing here: the reader runs next, and
+        # the final block below settles the row from the fetched copy
+        # with its own notes, exactly as before.
+        verdict = None
     if verdict is not None and verdict["result"] == "live" and verdict["note"].startswith("Comment link found"):
         verdict["comment"] = True
     if verdict is None:
