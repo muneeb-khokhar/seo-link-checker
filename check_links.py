@@ -29,13 +29,36 @@ Rules
   gives such a file no Index status at all, only its skip note).
 - A page that blocks the plain fetch (401/403/451) or whose link cannot be
   confirmed in the plain HTML is retried once in a real Chromium browser
-  (Playwright), and after that once through a public reader service. If a
+  (Playwright), and after that once through a public reader service. The
+  same ladder also runs when the plain fetch gets no answer at all (the
+  connection itself failed on every attempt): a site that refuses this
+  script's connections may still open in a browser, and the reader
+  fetches from its own network; only when no rung could see the page
+  does the row stay 'retry' as before. If a
   method did obtain the page's content, the page-alive rule above decides
   (Live with the explanatory note when the link is missing). The verdict
   stays manual only when no method could see the page at all - a page
   that was never seen is never guessed Live. A bot-check / challenge
   page is never solved or bypassed; it just means the verdict stays
-  manual.
+  manual. A page that opens as a challenge in the browser is first
+  re-read after staged waits (8s, 12s, 15s, 15s - the extension's
+  rhythm), because many interstitials clear on their own; a page still
+  challenged after the waits stays manual exactly as before.
+- A row whose check ends unconfirmed ('retry', or 'manual' for a
+  transient reason) is looked at once more in the SAME run, after a
+  two-minute pause, before the run moves on (at most 15 such rows):
+  a settled second look wins, a second look with different evidence
+  wins, and a second failure the same way leaves the first outcome
+  untouched. Two outcomes never take the second look: the comment
+  grey-zone probable and a comment's day-1 miss - both are
+  unconfirmed by design and already have their own next step.
+- A 404 settled by the wrong-landing rule (the page now opens the
+  site's home page, a login page, or a different page in two different
+  ways) may add one sentence naming a similar page from the site's own
+  sitemap, when exactly one strong candidate exists - a pointer so
+  the owner can re-point the row at the moved page. It never changes
+  the verdict, and no sentence is added when there are zero or
+  several candidates.
 - Rows whose last verdict was unconfirmed (the Auto check note says
   "Manual check" or "Check by hand") are due again on EVERY run until they
   get a confirmed verdict (Live or 404). Confirmed rows keep the 7-day rule.
@@ -627,8 +650,136 @@ def redirect_gate(url, target, html, final_url, via_browser, forum=False, commun
             return second
     # The second look landed wrong as well: the home page, a login
     # page, or a different page that does not carry the target link.
-    return {"result": "gone",
-            "note": _redirect_404_note(kind, final_url, kind2, final2)}
+    note = _redirect_404_note(kind, final_url, kind2, final2)
+    hint = _sitemap_similar_sentence(url)
+    if hint:
+        # The verdict stands exactly as the two looks settled it; the
+        # sentence only tells the owner where the content may have
+        # gone, so a moved page can be re-pointed instead of lost.
+        note += " " + hint
+    return {"result": "gone", "note": note}
+
+
+_SITEMAP_LOC = re.compile(r"<loc>\s*([^<]+?)\s*</loc>")
+
+
+def _fetch_text(url):
+    """The text of one URL through the module's own fetch, or '' when
+    it could not be read - a sitemap that cannot be read simply gives
+    no hint, never an error."""
+    try:
+        r, _err = fetch(url)
+    except Exception:
+        return ""
+    if r is None or r.status_code != 200:
+        return ""
+    return r.text or ""
+
+
+def _slug_tokens(url):
+    """The words of a URL's last path segment (its slug), extension
+    stripped, pure-number tokens (ids, dates) dropped: the part of an
+    address that names the page's subject."""
+    seg = _url_path(url).rstrip("/").rsplit("/", 1)[-1].lower()
+    seg = re.sub(r"\.(html?|php|aspx?|jsp)$", "", seg)
+    return [t for t in re.split(r"[^a-z0-9]+", seg) if t and not t.isdigit()]
+
+
+def _slugs_close(a, b):
+    """Whether two slugs name the same subject: the same words, in any
+    order, with real substance - at least two words, or one word of
+    five or more characters (a lone short word matches half the web)."""
+    if not a or not b or set(a) != set(b):
+        return False
+    return len(a) >= 2 or len(a[0]) >= 5
+
+
+def _sitemap_page_urls(url, max_files=18, max_urls=6000):
+    """The page URLs in the site's sitemap, discovered the way the
+    index phase discovers them (check_index.sitemap_state): the
+    locations robots.txt declares, or /sitemap.xml when it declares
+    none, an index followed one level with dated children newest
+    first. Bounded in files and URLs - this only ever feeds a hint,
+    so a partial read is acceptable and a huge sitemap is not chased.
+    Only URLs on the sheet URL's own host are returned."""
+    p = urlparse(url)
+    if p.scheme not in ("http", "https") or not p.netloc:
+        return []
+    origin = "%s://%s" % (p.scheme, p.netloc)
+    entries = []
+    for line in _fetch_text(origin + "/robots.txt").splitlines():
+        m = re.match(r"\s*sitemap:\s*(\S+)\s*$", line, flags=re.I)
+        if m and m.group(1) not in entries:
+            entries.append(m.group(1))
+    if not entries:
+        entries = [origin + "/sitemap.xml"]
+    host = host_of(url)
+    urls, seen = [], set()
+    files = [0]
+
+    def _take(text):
+        for loc in _SITEMAP_LOC.findall(text or ""):
+            u = loc.replace("&amp;", "&").strip()
+            if u and u not in seen:
+                seen.add(u)
+                urls.append(u)
+
+    for entry in entries[:2]:
+        if files[0] >= max_files:
+            break
+        text = _fetch_text(entry)
+        files[0] += 1
+        if not text:
+            continue
+        if "<sitemapindex" in text:
+            dated, plain = [], []
+            for child in _SITEMAP_LOC.findall(text):
+                m = re.search(r"(\d{4})-(\d{2})-(\d{2})", child)
+                if m:
+                    dated.append((m.group(0), child))
+                else:
+                    plain.append(child)
+            dated.sort(key=lambda x: x[0], reverse=True)
+            for child in [c for _d, c in dated] + plain:
+                if files[0] >= max_files:
+                    break
+                ctext = _fetch_text(child)
+                files[0] += 1
+                if ctext:
+                    _take(ctext)
+        else:
+            _take(text)
+        if len(urls) >= max_urls:
+            break
+    return [u for u in urls if host_of(u) == host]
+
+
+def _sitemap_similar_sentence(url):
+    """'The site map lists a similar page: <URL>.' when the site's
+    sitemap holds exactly ONE page whose slug names the same subject
+    as the sheet URL's slug - the moved copy of a page the redirect
+    rule just settled as gone. Zero or several candidates, an
+    unreadable sitemap, or any failure at all gives '' (no hint): the
+    sentence is a pointer for the owner, never evidence, and it never
+    changes a verdict."""
+    try:
+        want = _slug_tokens(url)
+        if not want:
+            return ""
+        own = _url_path(url)
+        hits = []
+        for cand in _sitemap_page_urls(url):
+            if _url_path(cand) == own:
+                continue
+            if _slugs_close(want, _slug_tokens(cand)):
+                hits.append(cand)
+                if len(hits) > 1:
+                    return ""
+        if len(hits) == 1:
+            return "The site map lists a similar page: %s." % hits[0]
+    except Exception:
+        pass
+    return ""
 
 
 def _proxy_config():
@@ -657,6 +808,37 @@ def _proxy_config():
     return cfg
 
 
+CHALLENGE_WAITS = (8, 12, 15, 15)
+
+
+def _is_challenge(html):
+    """Whether a browser copy of a page is a bot-check / challenge
+    interstitial rather than the page itself (the markers the browser
+    rung has always used)."""
+    low = (html or "").lower()
+    return ("cdn-cgi/challenge" in low
+            or ("just a moment" in low and "cloudflare" in low))
+
+
+def _wait_out_challenge(read_again, waits=CHALLENGE_WAITS, sleep=time.sleep):
+    """Re-read a challenged page after staged waits, the way the
+    browser extension waits an interstitial out in the owner's own
+    Chrome (8s, 12s, 15s, 15s). read_again() returns (final_url, html)
+    for one fresh look at the tab. Returns (final_url, html, cleared):
+    cleared is True when a re-read no longer shows challenge markers -
+    the page the browser then holds is judged like any other page. A
+    page still challenged after the last wait is NOT cleared: nothing
+    here solves or bypasses a challenge, the waits only give a brief
+    interstitial time to finish on its own."""
+    final, html = "", ""
+    for w in waits:
+        sleep(w)
+        final, html = read_again()
+        if not _is_challenge(html):
+            return final, html, True
+    return final, html, False
+
+
 def fetch_with_browser(url):
     """Open the page in a real Chromium browser (Playwright).
 
@@ -664,6 +846,10 @@ def fetch_with_browser(url):
     available or the page could not be opened at all, and -1 when the site
     answered with a bot-check / challenge page - a challenge is never
     'solved' or bypassed here, it just means the verdict stays manual.
+    A page that opens AS a challenge gets the staged waits first (see
+    _wait_out_challenge): many interstitials clear on their own within
+    seconds, and a page that clears is judged normally, with the status
+    of the response that actually delivered it.
     """
     if not BROWSER_FALLBACK:
         return None, "", ""
@@ -681,6 +867,17 @@ def fetch_with_browser(url):
                     ctx_kwargs["proxy"] = proxy
                 ctx = browser.new_context(**ctx_kwargs)
                 page = ctx.new_page()
+                nav_status = {}
+
+                def _on_response(r):
+                    try:
+                        if (r.request.is_navigation_request()
+                                and r.request.frame_type == "main_frame"):
+                            nav_status["status"] = r.status
+                    except Exception:
+                        pass
+
+                page.on("response", _on_response)
                 resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
                 try:
                     page.wait_for_load_state("networkidle", timeout=8000)
@@ -689,18 +886,39 @@ def fetch_with_browser(url):
                 html = page.content()
                 final = page.url
                 status = resp.status if resp is not None else 200
+                if _is_challenge(html):
+                    def _reread():
+                        try:
+                            page.wait_for_load_state("networkidle", timeout=5000)
+                        except Exception:
+                            pass
+                        return page.url, page.content()
+
+                    final, html, cleared = _wait_out_challenge(_reread, CHALLENGE_WAITS)
+                    if not cleared:
+                        return -1, final, html
+                    # The browser holds the real page now; its status is
+                    # the last main-frame navigation's, not the
+                    # interstitial's.
+                    status = nav_status.get("status", status)
             finally:
                 browser.close()
     except Exception:
         return None, "", ""
-    low = html.lower()
-    if "cdn-cgi/challenge" in low or ("just a moment" in low and "cloudflare" in low):
+    if _is_challenge(html):
         return -1, final, html
     return status, final, html
 
 
 _COMMENT_HINT = re.compile(r"comment|repl(y|ies)|discussion", re.IGNORECASE)
 _POST_ID = re.compile(r"^(post|message|p)[-_]?(\d+)$", re.IGNORECASE)
+_JS_POST_ID = re.compile(r"^js-post[-_]?(\d+)$", re.IGNORECASE)
+# Class tokens that mark ONE post of a thread in the common forum
+# templates, beyond the plain 'post' / 'message': Discourse wraps each
+# post in a .topic-post, vBulletin in .postbit / .postcontainer,
+# XenForo and vBulletin hook their posts with a .js-post class.
+_POST_TOKENS = ("post", "message", "topic-post", "postcontainer",
+               "postbit", "js-post")
 
 
 def _class_id_text(el):
@@ -712,17 +930,44 @@ def _class_id_text(el):
     return " ".join(parts)
 
 
+def _class_tokens(el):
+    cls = el.get("class") or []
+    return [str(t).lower() for t in (cls if isinstance(cls, list) else [cls])]
+
+
+def _is_post_element(el):
+    """Whether an element is one post/message of a thread, by the
+    structural markers the common forum templates use (XenForo,
+    vBulletin, phpBB, Discourse, WordPress-style threads):
+    - a class token naming a post container (_POST_TOKENS), or a
+      XenForo modifier token such as 'message--post' standing alone,
+    - an id like post-123 / message_45 / p678 / js-post-123,
+    - a data-content="post-..." attribute (XenForo's message marker),
+    - a data-post-id attribute (Discourse's post marker).
+    Structure only - never the element's position on the page."""
+    tokens = _class_tokens(el)
+    if any(t in _POST_TOKENS or t.startswith("message--") for t in tokens):
+        return True
+    el_id = str(el.get("id") or "")
+    if el_id and (_POST_ID.match(el_id) or _JS_POST_ID.match(el_id)):
+        return True
+    content = str(el.get("data-content") or "").lower()
+    if content.startswith(("post-", "post_")):
+        return True
+    if el.get("data-post-id"):
+        return True
+    return False
+
+
 def _post_elements(soup):
-    """Elements that look like one post/message of a thread: a class token
-    'post' or 'message', or an id like post-123 / message_45 / p678."""
-    out = []
-    for el in soup.find_all(True):
-        tokens = _class_id_text(el).split()
-        if any(t.lower() in ("post", "message") for t in tokens):
-            out.append(el)
-        elif el.get("id") and _POST_ID.match(str(el.get("id"))):
-            out.append(el)
-    return out
+    """The thread's post/message elements, outermost only: a post's
+    inner body wrapper can carry post-like markers of its own (a
+    XenForo message body inside the message article), and counting it
+    as a second post would mistake the opening post's own body for a
+    reply."""
+    raw = [el for el in soup.find_all(True) if _is_post_element(el)]
+    return [el for el in raw
+            if not any(other is not el and _inside(el, other) for other in raw)]
 
 
 def _inside(el, ancestor):
@@ -1845,6 +2090,41 @@ def _image_fallback(result, url, target, anchor=None):
     return verdict if verdict is not None else result
 
 
+def _browser_then_reader(url, target, forum=False, community=False, comment_mode=False):
+    """The browser rung, then the reader rung, for a page the plain
+    fetch could not judge - it blocked the fetch (401/403/451), or it
+    never answered at all. Both rungs judge what they read exactly as
+    they do everywhere else. Returns a verdict dict, or None when
+    neither rung could see the page either.
+
+    A browser 'seen, no link' is remembered while the reader has its
+    turn (its text copy can catch a link the render missed); when the
+    reader has nothing either, that seen page settles the row Live
+    with the browser's note - the page-alive rule, as on the blocked
+    path since 2026-11-03."""
+    seen_no_link = None
+    verdict = browser_verdict(url, target, forum=forum, community=community,
+                              redirect_rule=not comment_mode)
+    if verdict is not None and verdict["result"] == "seen_no_link":
+        seen_no_link = verdict
+        verdict = None
+    if verdict is not None:
+        if verdict["result"] == "live" and verdict["note"].startswith("Comment link found"):
+            verdict["comment"] = True
+        return verdict
+    verdict = reader_verdict(url, target, forum=forum)
+    if verdict is not None:
+        return verdict
+    if seen_no_link is not None:
+        settled = {"result": "live", "note": seen_no_link["note"]}
+        if seen_no_link.get("html"):
+            settled["html"] = seen_no_link["html"]
+        if seen_no_link.get("final_url"):
+            settled["final_url"] = seen_no_link["final_url"]
+        return settled
+    return None
+
+
 def check_link(url, target, forum=False, community=False, comment_mode=False, hosts=None,
                today=None, prev_miss_date=None, anchor=None):
     """Return {"result": live|gone|manual|retry, "note": text}.
@@ -1911,6 +2191,20 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                                 "marked 404." % pages}
     r, err = fetch(url)
     if r is None:
+        # The plain fetch never got an answer at all - every attempt
+        # failed on the connection itself (DNS, TLS, a refused or
+        # dropped connection, a host that only talks to real
+        # browsers). The row used to go straight to 'retry' here and
+        # the browser and reader rungs were never tried, yet a site
+        # that refuses this script's connections may still open in a
+        # real browser, and the reader fetches from its own network.
+        # Judge whatever those rungs read exactly as a blocked page
+        # is judged; only when no rung could see the page at all does
+        # the row stay 'retry', with the same wording as before.
+        verdict = _browser_then_reader(url, target, forum=forum, community=community,
+                                       comment_mode=comment_mode)
+        if verdict is not None:
+            return verdict
         return {"result": "retry", "note": "The page could not be reached. It will be tried again tomorrow."}
 
     if r.status_code in BLOCKED_CODES:
@@ -1925,34 +2219,10 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     if code in (404, 410):
         return {"result": "gone", "note": "The page is gone (%d)." % code}
     if code in BLOCKED_CODES:
-        seen_no_link = None
-        verdict = browser_verdict(url, target, forum=forum, community=community,
-                                  redirect_rule=not comment_mode)
-        if verdict is not None and verdict["result"] == "seen_no_link":
-            # The browser did read the page: it is live, it just has no
-            # target link on it. Remember that and let the reader have
-            # its turn anyway - its text copy can catch a link the
-            # render missed, and any reader verdict wins.
-            seen_no_link = verdict
-            verdict = None
-        if verdict is not None:
-            if verdict["result"] == "live" and verdict["note"].startswith("Comment link found"):
-                verdict["comment"] = True
-            return verdict
-        verdict = reader_verdict(url, target, forum=forum)
+        verdict = _browser_then_reader(url, target, forum=forum, community=community,
+                                       comment_mode=comment_mode)
         if verdict is not None:
             return verdict
-        if seen_no_link is not None:
-            # The reader has nothing either, but the page WAS seen in
-            # the browser: a live page with the link missing takes the
-            # Live status (owner's page-alive rule), not the
-            # could-not-be-confirmed note below.
-            settled = {"result": "live", "note": seen_no_link["note"]}
-            if seen_no_link.get("html"):
-                settled["html"] = seen_no_link["html"]
-            if seen_no_link.get("final_url"):
-                settled["final_url"] = seen_no_link["final_url"]
-            return settled
         return {
             "result": "manual",
             "note": "The site blocked the automatic check (HTTP %d). Manual check: the page "
@@ -3117,8 +3387,40 @@ def pdf_gate_blocks(url):
         return False
 
 
+SECOND_PASS_PAUSE = 120  # seconds between the main pass and the second pass
+SECOND_PASS_CAP = 15     # most rows the second pass re-runs in one run
+
+
+def _second_pass_exempt(result):
+    """Whether an unconfirmed outcome is unconfirmed BY DESIGN, so a
+    same-day second look is pointless: the comment grey-zone probable
+    (the signal already looked as closely as a machine can today) and
+    a comment's day-1 miss (its own rule already promises exactly one
+    retry, tomorrow - re-running it today must not disturb the
+    day-1/day-2 counting)."""
+    note = result.get("note") or ""
+    return (note == COMMENT_PROBABLE_NOTE
+            or note.startswith("Your comment was not found on the page"))
+
+
+def _second_pass_pick(first, second):
+    """Which of two looks at the same row, minutes apart, the run
+    settles on. A settled second look (Live / 404) always wins - the
+    first look's failure was the transient one. A second look that
+    learned something different (its note differs) wins on its fresher
+    evidence. A second look that failed the same way changes nothing:
+    the FIRST outcome stands, note and all, so a row's record never
+    churns between two wordings of the same failure."""
+    if second["result"] in ("live", "gone"):
+        return second
+    if (second.get("note") or "") != (first.get("note") or ""):
+        return second
+    return first
+
+
 def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300, checker=check_link, pause=1.5,
-        metrics_fetcher=None, index_gate=None):
+        metrics_fetcher=None, index_gate=None,
+        second_pass_pause=SECOND_PASS_PAUSE, second_pass_cap=SECOND_PASS_CAP):
     gate = index_gate if index_gate is not None else pdf_gate_blocks
     rows = ws.get_all_values()
     hdr_i = find_header_row(rows)
@@ -3175,70 +3477,19 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
               "metrics": {"hosts_attempted": 0, "da_filled": 0, "ss_filled": 0, "failed_hosts": []}}
     metric_rows = []  # (row_number, host) for every row this run actually checks
     score_candidates = []  # article rows whose content this run read (content score)
+    deferred = []  # rows held for the in-run second pass (see below)
     started = time.time()
 
-    for r_i in range(hdr_i + 1, len(rows)):
-        if time.time() - started > max_seconds:
-            stats["left_for_next_run"] += 1
-            continue
-        row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
-        url = row[cols["url"]].strip()
-        if not url.lower().startswith(("http://", "https://")):
-            continue
-        status_now = norm_status(row[cols["status"]])
-        index_now = row[cols["index"]].strip()
-        if status_now.lower() == "rejected":
-            stats["skipped_rejected"] += 1
-            continue
-        if status_now.lower() == "pitched":
-            # Nothing exists to check yet: the pitch is out, no placement
-            # is live anywhere. The row joins the checks when its status
-            # changes.
-            stats["skipped_pitched"] += 1
-            continue
-        last = parse_date(row[cols["checked"]])
-        if not force and last and (today - last).days < recheck_days:
-            # An unconfirmed row (last verdict manual) is due again on every
-            # run until it gets a confirmed verdict; confirmed rows wait the
-            # full recheck_days.
-            note_now = row[cols["note"]].lower() if cols["note"] < len(row) else ""
-            if "manual check" not in note_now and "check by hand" not in note_now:
-                stats["not_due"] += 1
-                continue
-
-        row_type = row[cols["type"]].strip().lower() if cols.get("type") is not None else ""
-        target_cell = row[cols["target"]]
-        # Comment rows carry the owner's comment TEXT in the Target
-        # cell instead of a URL. Detection works both ways - the
-        # Forum/Community types, and the Target cell itself: whatever
-        # the Type column says, pasted text (not a bare URL) makes the
-        # row a comment row, and a bare URL never does.
-        comment_mode = (bool(target_cell.strip())
-                        and not target_cell.strip().lower().startswith(("http://", "https://")))
-        hosts = brand_hosts(row[cols["project"]] if cols.get("project") is not None else "",
-                            target_cell) if comment_mode else None
-        prev_miss_date = None
-        if comment_mode:
-            prev_note = row[cols["note"]] if cols.get("note") is not None else ""
-            m = re.match(r"\s*(\d{4}-\d{2}-\d{2})", prev_note or "")
-            if m and "comment was not found" in (prev_note or "").lower():
-                prev_miss_date = parse_date(m.group(1))
-        anchor_text = row[cols["keyword"]] if cols.get("keyword") is not None else ""
-        result = checker(url, target_cell, forum=(row_type == "forum"),
-                         community=(row_type == "community"),
-                         comment_mode=comment_mode, hosts=hosts,
-                         today=today, prev_miss_date=prev_miss_date,
-                         anchor=anchor_text or None)
-        if row_type == "image submission" and not comment_mode:
-            # The backlink on these placements is often burned into
-            # the picture itself: when no clickable link could be
-            # confirmed, the visual check reads the page's main image
-            # before the row is settled (see _image_fallback).
-            result = _image_fallback(result, url, target_cell, anchor_text or None)
-        metric_rows.append((r_i + 1, host_of(url)))
-        time.sleep(pause)
+    def settle(ctx, result):
+        """Record one row's outcome: the status / index / note cells,
+        the run's stats and report, and a content-score candidacy.
+        Every checked row is settled exactly once - in the main loop,
+        or after the second pass for the rows that were held back."""
+        row_no, url = ctx["row_no"], ctx["url"]
+        status_now, index_now = ctx["status_now"], ctx["index_now"]
+        row_type, comment_mode = ctx["row_type"], ctx["comment_mode"]
+        target_cell, anchor_text = ctx["target"], ctx["anchor"]
         kind, note = result["result"], result["note"]
-        row_no = r_i + 1
         stats[kind] += 1
         if kind in report:
             report["checked"] += 1
@@ -3331,10 +3582,109 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                     "target": target_cell,
                     "topic": _score_topic(anchor_text, target_cell),
                     "features": feats,
-                    "current_score": row[cols["score"]],
-                    "current_detail": (row[cols["score_detail"]]
+                    "current_score": ctx["row"][cols["score"]],
+                    "current_detail": (ctx["row"][cols["score_detail"]]
                                        if cols.get("score_detail") is not None else ""),
                 })
+
+    for r_i in range(hdr_i + 1, len(rows)):
+        if time.time() - started > max_seconds:
+            stats["left_for_next_run"] += 1
+            continue
+        row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
+        url = row[cols["url"]].strip()
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        status_now = norm_status(row[cols["status"]])
+        index_now = row[cols["index"]].strip()
+        if status_now.lower() == "rejected":
+            stats["skipped_rejected"] += 1
+            continue
+        if status_now.lower() == "pitched":
+            # Nothing exists to check yet: the pitch is out, no placement
+            # is live anywhere. The row joins the checks when its status
+            # changes.
+            stats["skipped_pitched"] += 1
+            continue
+        last = parse_date(row[cols["checked"]])
+        if not force and last and (today - last).days < recheck_days:
+            # An unconfirmed row (last verdict manual) is due again on every
+            # run until it gets a confirmed verdict; confirmed rows wait the
+            # full recheck_days.
+            note_now = row[cols["note"]].lower() if cols["note"] < len(row) else ""
+            if "manual check" not in note_now and "check by hand" not in note_now:
+                stats["not_due"] += 1
+                continue
+
+        row_type = row[cols["type"]].strip().lower() if cols.get("type") is not None else ""
+        target_cell = row[cols["target"]]
+        # Comment rows carry the owner's comment TEXT in the Target
+        # cell instead of a URL. Detection works both ways - the
+        # Forum/Community types, and the Target cell itself: whatever
+        # the Type column says, pasted text (not a bare URL) makes the
+        # row a comment row, and a bare URL never does.
+        comment_mode = (bool(target_cell.strip())
+                        and not target_cell.strip().lower().startswith(("http://", "https://")))
+        hosts = brand_hosts(row[cols["project"]] if cols.get("project") is not None else "",
+                            target_cell) if comment_mode else None
+        prev_miss_date = None
+        if comment_mode:
+            prev_note = row[cols["note"]] if cols.get("note") is not None else ""
+            m = re.match(r"\s*(\d{4}-\d{2}-\d{2})", prev_note or "")
+            if m and "comment was not found" in (prev_note or "").lower():
+                prev_miss_date = parse_date(m.group(1))
+        anchor_text = row[cols["keyword"]] if cols.get("keyword") is not None else ""
+        result = checker(url, target_cell, forum=(row_type == "forum"),
+                         community=(row_type == "community"),
+                         comment_mode=comment_mode, hosts=hosts,
+                         today=today, prev_miss_date=prev_miss_date,
+                         anchor=anchor_text or None)
+        if row_type == "image submission" and not comment_mode:
+            # The backlink on these placements is often burned into
+            # the picture itself: when no clickable link could be
+            # confirmed, the visual check reads the page's main image
+            # before the row is settled (see _image_fallback).
+            result = _image_fallback(result, url, target_cell, anchor_text or None)
+        metric_rows.append((r_i + 1, host_of(url)))
+        time.sleep(pause)
+        ctx = {"row_no": r_i + 1, "url": url, "target": target_cell,
+               "row_type": row_type, "status_now": status_now,
+               "index_now": index_now, "comment_mode": comment_mode,
+               "anchor": anchor_text, "row": row,
+               "kwargs": {"forum": row_type == "forum",
+                          "community": row_type == "community",
+                          "comment_mode": comment_mode, "hosts": hosts,
+                          "today": today, "prev_miss_date": prev_miss_date,
+                          "anchor": anchor_text or None}}
+        if result["result"] in ("retry", "manual") \
+                and not _second_pass_exempt(result) \
+                and len(deferred) < second_pass_cap:
+            # Held for the in-run second pass below: a transient
+            # failure (a dropped connection, a bot wall that lifts, a
+            # slow site) earns one more look in THIS run instead of
+            # waiting for tomorrow's. Outcomes that are unconfirmed
+            # BY DESIGN (the comment grey-zone probable, a comment's
+            # day-1 miss) are never held - see _second_pass_exempt.
+            deferred.append((ctx, result))
+            continue
+        settle(ctx, result)
+
+    if deferred:
+        # The in-run second pass (owner's direction, 2026-11-10:
+        # unconfirmed rows must shrink towards zero - a row that only
+        # failed for a moment should not wait a day for its next
+        # look). A real pause first: many walls are rate-based and
+        # lift within a couple of minutes. Each held row is re-checked
+        # once, with the same arguments as its first look, and
+        # _second_pass_pick decides which look the run settles on.
+        if second_pass_pause:
+            time.sleep(second_pass_pause)
+        for ctx, first in deferred:
+            result = checker(ctx["url"], ctx["target"], **ctx["kwargs"])
+            if ctx["row_type"] == "image submission" and not ctx["comment_mode"]:
+                result = _image_fallback(result, ctx["url"], ctx["target"],
+                                         ctx["kwargs"]["anchor"])
+            settle(ctx, _second_pass_pick(first, result))
 
     # Content score: computed once the loop has read every article of
     # the run (uniqueness compares the articles of the SAME run). A
