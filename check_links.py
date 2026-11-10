@@ -3504,6 +3504,13 @@ def pdf_gate_blocks(url):
 
 SECOND_PASS_PAUSE = 120  # seconds between the main pass and the second pass
 SECOND_PASS_CAP = 15     # most rows the second pass re-runs in one run
+FLUSH_EVERY = 25         # settled rows between incremental writes (B3)
+# The one note a row gets when its own check could not be finished inside
+# the run (B3): it settles as a plain retry - no status, no Last checked
+# stamp - so the row simply stays due. The wording carries no manual
+# marker, no confirmation segment and no comment phrase, so no reader on
+# either side can mistake it for any of those.
+CHECK_FAILED_NOTE = "The check could not be finished for this row. It will be tried again tomorrow."
 
 
 def _second_pass_exempt(result):
@@ -3585,6 +3592,8 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             print("Note: could not style the new header cells (%s)." % e)
 
     status_cells, raw_cells = [], []
+    written = {"status": 0, "raw": 0}  # B3: how much of each list is already in the sheet
+    settled_since_flush = 0
     stats = Counter()
     report = {"tab": ws.title, "checked": 0, "live": 0, "gone": 0, "manual": 0, "retry": 0,
               "new_live": [], "new_gone": [], "manual_rows": [],
@@ -3595,6 +3604,23 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
     _IMAGE_PHASH_RUN.clear()  # image-reuse observations belong to one run only
     deferred = []  # rows held for the in-run second pass (see below)
     started = time.time()
+
+    def flush():
+        """B3: write the cells settled so far, every FLUSH_EVERY settled
+        rows, so a failure later in the run cannot lose them. The cell
+        lists themselves stay complete - they are the run's record and
+        this function's return value; only the not-yet-written tail is
+        sent. A dry run writes nothing, ever, and its would-change
+        total still counts every cell."""
+        if dry_run:
+            return
+        if len(status_cells) > written["status"]:
+            write_cells(ws, status_cells[written["status"]:], "USER_ENTERED")  # dropdown values, and dates so they parse as real dates (matching the extension)
+            written["status"] = len(status_cells)
+        if len(raw_cells) > written["raw"]:
+            write_cells(ws, raw_cells[written["raw"]:], "RAW")
+            written["raw"] = len(raw_cells)
+        save_report_phase("phase1", report)
 
     def settle(ctx, result):
         """Record one row's outcome: the status / index / note cells,
@@ -3703,6 +3729,47 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                                        if cols.get("score_detail") is not None else ""),
                 })
 
+    def settle_safely(ctx, result):
+        """settle() under B3 isolation, plus the chunk counter. If
+        recording one row's outcome throws, that row alone is rolled
+        back - every cell and counter this settle touched - and
+        re-settled as a plain retry (no status, no Last checked stamp:
+        the row stays due), and the run goes on. The rollback only ever
+        touches this settle's own appends: a row's cells are never
+        split by a flush, because flushes happen here, between settles.
+        If even the minimal retry record throws, the row is left
+        exactly as the run found it."""
+        nonlocal settled_since_flush
+        snap_stats = Counter(stats)
+        snap_counts = {k: report[k] for k in ("checked", "live", "gone", "manual", "retry")}
+        snap_lists = {k: len(report[k]) for k in ("new_live", "new_gone", "manual_rows")}
+        mark = (len(status_cells), len(raw_cells), len(score_candidates))
+
+        def rollback():
+            del status_cells[mark[0]:]
+            del raw_cells[mark[1]:]
+            del score_candidates[mark[2]:]
+            stats.clear()
+            stats.update(snap_stats)
+            report.update(snap_counts)
+            for k, n in snap_lists.items():
+                del report[k][n:]
+
+        try:
+            settle(ctx, result)
+        except Exception as e:
+            rollback()
+            print("row %d | recording the outcome failed (%s: %s); the row is left due for the next run."
+                  % (ctx["row_no"], type(e).__name__, e))
+            try:
+                settle(ctx, {"result": "retry", "note": CHECK_FAILED_NOTE})
+            except Exception:
+                rollback()
+        settled_since_flush += 1
+        if settled_since_flush >= FLUSH_EVERY:
+            settled_since_flush = 0
+            flush()
+
     for r_i in range(hdr_i + 1, len(rows)):
         if time.time() - started > max_seconds:
             stats["left_for_next_run"] += 1
@@ -3750,19 +3817,31 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             if m and "comment was not found" in (prev_note or "").lower():
                 prev_miss_date = parse_date(m.group(1))
         anchor_text = row[cols["keyword"]] if cols.get("keyword") is not None else ""
-        result = checker(url, target_cell, forum=(row_type == "forum"),
-                         community=(row_type == "community"),
-                         comment_mode=comment_mode, hosts=hosts,
-                         today=today, prev_miss_date=prev_miss_date,
-                         anchor=anchor_text or None)
-        if row_type == "image submission" and not comment_mode:
-            # The backlink on these placements is often burned into
-            # the picture itself: when no clickable link could be
-            # confirmed, the visual check reads the page's main image
-            # before the row is settled (see _image_fallback).
-            _set_image_row(r_i + 1)
-            result = _image_fallback(result, url, target_cell, anchor_text or None)
-            _set_image_row(None)
+        try:
+            result = checker(url, target_cell, forum=(row_type == "forum"),
+                             community=(row_type == "community"),
+                             comment_mode=comment_mode, hosts=hosts,
+                             today=today, prev_miss_date=prev_miss_date,
+                             anchor=anchor_text or None)
+            if row_type == "image submission" and not comment_mode:
+                # The backlink on these placements is often burned into
+                # the picture itself: when no clickable link could be
+                # confirmed, the visual check reads the page's main image
+                # before the row is settled (see _image_fallback).
+                _set_image_row(r_i + 1)
+                try:
+                    result = _image_fallback(result, url, target_cell, anchor_text or None)
+                finally:
+                    _set_image_row(None)
+        except Exception as e:
+            # B3 isolation: a check that throws (a parser rung, the
+            # visual fallback) loses only its own row. The outcome is a
+            # plain retry - no status, no Last checked stamp - so the
+            # row stays due and flows through the normal path below,
+            # the in-run second pass included.
+            print("row %d | check could not be finished (%s: %s); it will be tried again tomorrow."
+                  % (r_i + 1, type(e).__name__, e))
+            result = {"result": "retry", "note": CHECK_FAILED_NOTE}
         metric_rows.append((r_i + 1, host_of(url)))
         time.sleep(pause)
         ctx = {"row_no": r_i + 1, "url": url, "target": target_cell,
@@ -3785,7 +3864,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             # day-1 miss) are never held - see _second_pass_exempt.
             deferred.append((ctx, result))
             continue
-        settle(ctx, result)
+        settle_safely(ctx, result)
 
     if deferred:
         # The in-run second pass (owner's direction, 2026-11-10:
@@ -3798,13 +3877,23 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
         if second_pass_pause:
             time.sleep(second_pass_pause)
         for ctx, first in deferred:
-            result = checker(ctx["url"], ctx["target"], **ctx["kwargs"])
-            if ctx["row_type"] == "image submission" and not ctx["comment_mode"]:
-                _set_image_row(ctx["row_no"])
-                result = _image_fallback(result, ctx["url"], ctx["target"],
-                                         ctx["kwargs"]["anchor"])
-                _set_image_row(None)
-            settle(ctx, _second_pass_pick(first, result))
+            try:
+                result = checker(ctx["url"], ctx["target"], **ctx["kwargs"])
+                if ctx["row_type"] == "image submission" and not ctx["comment_mode"]:
+                    _set_image_row(ctx["row_no"])
+                    try:
+                        result = _image_fallback(result, ctx["url"], ctx["target"],
+                                                 ctx["kwargs"]["anchor"])
+                    finally:
+                        _set_image_row(None)
+            except Exception as e:
+                # B3 isolation, as in the main loop: only this row is
+                # lost, and it settles as the plain retry it already
+                # effectively was.
+                print("row %d | second look could not be finished (%s: %s); it will be tried again tomorrow."
+                      % (ctx["row_no"], type(e).__name__, e))
+                result = {"result": "retry", "note": CHECK_FAILED_NOTE}
+            settle_safely(ctx, _second_pass_pick(first, result))
 
     # Content score: computed once the loop has read every article of
     # the run (uniqueness compares the articles of the SAME run). A
@@ -3916,8 +4005,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
     if dry_run:
         print("DRY RUN: nothing was written. Would change %d status cells." % len(status_cells))
     else:
-        write_cells(ws, status_cells, "USER_ENTERED")  # dropdown values, and dates so they parse as real dates (matching the extension)
-        write_cells(ws, raw_cells, "RAW")
+        flush()  # whatever the chunked flushes have not written yet (scores, metrics, the tail rows)
     print("Summary:", dict(stats))
     save_report_phase("phase1", report)
     return {"stats": dict(stats), "status_cells": status_cells, "raw_cells": raw_cells, "cols": cols,
