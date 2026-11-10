@@ -3,8 +3,7 @@ name: Backlink link checker
 on:
   schedule:
     - cron: "30 7 * * *"  # every day at 12:30 Pakistan time (07:30 UTC) - phase 1 (live / 404) and phase 2 (indexing) in one run; this run sends NO email
-    - cron: "0 15 * * *"  # every day at 20:00 Pakistan time (15:00 UTC) - report only: builds the day's combined PDF from the sheet (script + extension results) and emails it
-  workflow_dispatch:
+    rkflow_dispatch:
     inputs:
       force:
         description: "Check every link now (ignore the 7-day rule)"
