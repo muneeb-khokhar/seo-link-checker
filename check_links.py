@@ -68,6 +68,42 @@ Rules
   out mid-run the pending debt was served before any refresh.
   This makes DA and SS the seventh and eighth columns this script writes;
   every other field rule is unchanged.
+- Visual check (owner, 2026-11-10): some PDF / image placements carry
+  the backlink only as pixels - no readable text and no clickable link,
+  but the URL or anchor can be seen in the rendered document or image.
+  When an image-only PDF (no link found in it and almost no readable
+  text) or an Image Submission row's link cannot be confirmed in any
+  other way, the pages / the image are rendered and read with OCR
+  (pages rendered with PyMuPDF, text read with RapidOCR - pip-only,
+  no system binary - when installed). A visual-only sighting is Live
+  with a note that says plainly the link can be seen but is not
+  clickable - it is never written as a found link, and the row joins
+  the index checks like any other Live row. When OCR is unavailable
+  the visual check quietly does nothing.
+- Comment grey-zone signal (2026-11-10): the exact comment hunt can
+  miss a comment the site lightly edited. When the best word
+  containment of the owner's comment in a comment text on the thread
+  lands in the grey zone (0.40-0.70), an embedding check
+  (all-MiniLM-L6-v2) may call that text probably the owner's comment,
+  edited. A 'probable' answer is never a found verdict and sets no
+  status: it only stops the miss counting towards the day-1/day-2
+  climb to 404, with a note that says so and carries none of the
+  miss/found wording the note parsers (this script's and the
+  extension's) key on. When the embedder is unavailable the miss
+  flow runs exactly as before.
+- Content score (owner, 2026-11-10): article-type rows (Blog Submission,
+  Guest Posting, Web 2.0, Press Release, Podcast, Google Stack) whose
+  article a check actually read in this run are scored 0-100 for content
+  quality - uniqueness against the other articles read in the same run,
+  brief completeness, the article's links, substance, page hygiene -
+  under the rubric in SCORE_RUBRIC.md (the browser extension implements
+  the same rubric). The number goes to the sheet's Score column as a
+  number and the per-component sentences to Score detail; a row is
+  re-scored whenever its content is freshly read, and an unchanged score
+  writes nothing. A page no method could read is never scored, and a
+  404 row is never scored. This makes Score and Score detail the ninth
+  and tenth columns this script writes; every other field rule is
+  unchanged.
 - Indexed links are never re-checked for indexing here (indexing is phase 2).
 - Each run's outcome is also saved to report_data.json for the PDF report
   (see send_report.py).
@@ -349,7 +385,7 @@ def analyse_html(html, final_url, target, via_browser=False):
     meta = page_meta(html)
     want = target_parts(target)
     if not want:
-        return dict({"result": "live", "note": "Page opens. No target page is set, so the link itself was not checked."}, **meta)
+        return dict({"result": "live", "note": "Page opens. No target page is set, so the link itself was not checked.", "html": html, "final_url": final_url}, **meta)
     suffix = " (checked in a real browser)" if via_browser else ""
 
     soup = BeautifulSoup(html, "html.parser")
@@ -359,18 +395,18 @@ def analyse_html(html, final_url, target, via_browser=False):
             rel = a.get("rel") or []
             rel = " ".join(rel) if isinstance(rel, list) else str(rel)
             note = "Link found" + (" (nofollow)" if "nofollow" in rel.lower() else "") + suffix + "."
-            return dict({"result": "live", "note": note}, **meta)
+            return dict({"result": "live", "note": note, "html": html, "final_url": final_url}, **meta)
 
     found, nofollow = find_target_link(html, final_url, want)
     if found:
-        return dict({"result": "live", "note": "Link found" + (" (nofollow)" if nofollow else "") + suffix + "."}, **meta)
+        return dict({"result": "live", "note": "Link found" + (" (nofollow)" if nofollow else "") + suffix + ".", "html": html, "final_url": final_url}, **meta)
     title = (meta.get("title") or "").lower()
     if "404" in title and ("not found" in title or "page not found" in title):
         # Soft 404: the server answered 200, but the page is the site's
         # own error page - its title says so plainly. The link search
         # above has already run, so a page that does link to the target
         # still returns live.
-        return dict({"result": "gone", "note": "The page is gone (404)."}, **meta)
+        return dict({"result": "gone", "note": "The page is gone (404).", "html": html, "final_url": final_url}, **meta)
     return None
 
 
@@ -984,6 +1020,221 @@ def comment_browser_search(url, key, hosts, max_pages=10):
     return False, False, False, pages
 
 
+# --------------------------------------------------------------------------
+# Comment grey-zone signal (owner-approved, 2026-11-10).
+#
+# The exact hunt above misses a comment the site lightly edited (a
+# moderator trimming a word or two breaks the substring match, yet
+# the comment is plainly the owner's). Bench on this machine: for an
+# edited copy of a comment, word containment was 0.861 and the
+# all-MiniLM-L6-v2 cosine 0.973; for an unrelated same-topic comment,
+# 0.194 and 0.211. The signal therefore asks the embedding ONE narrow
+# question, and only for candidates whose word containment of the
+# owner's comment lands in the grey zone (0.40-0.70): probably the
+# same comment, edited? A 'probable' answer is never a found verdict
+# and never sets a status by itself - it only stops this check from
+# counting as a clean miss, so the day-1/day-2 climb to 404 does not
+# advance and the row simply keeps being checked.
+#
+# The note wording is chosen against BOTH note parsers:
+# - this script's run(): a previous miss is read from a note that
+#   starts with a date AND contains "comment was not found" - the
+#   probable note contains neither that phrase nor "comment link
+#   was not found", so tomorrow's run finds no miss date in it;
+# - the extension (background.js): prevCommentMiss keys on the same
+#   two phrases (case-insensitive), and its two-day 404 needs them;
+# - the found side: "Comment link found" (the extension's live and
+#   index queues, and phase 2's comment-row skip) appears nowhere
+#   in the note either, so nobody reads it as a found comment.
+# The "Manual check" marker is deliberate and is NOT a miss token:
+# it is the shared handoff both checkers already use for unsettled
+# rows, and it keeps this row due on every run - which is what the
+# note promises.
+# --------------------------------------------------------------------------
+COMMENT_PROBABLE_NOTE = ("A comment very similar to yours was found on the page, but some "
+                         "words are different, so it is not counted as found. It may have "
+                         "been edited. Manual check: it will keep being checked.")
+_GREY_ZONE = (0.40, 0.70)   # word-containment band that earns the embedding vote
+_GREY_COSINE = 0.85         # cosine at/above which the candidate counts as probable
+_MINILM_REVISION = "751bff37182d3f1213fa05d7196b954e230abad9"  # Xenova/all-MiniLM-L6-v2
+_MINILM_FILES = {
+    "model_quantized.onnx": "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/"
+                            + _MINILM_REVISION + "/onnx/model_quantized.onnx",
+    "tokenizer.json": "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/"
+                      + _MINILM_REVISION + "/tokenizer.json",
+}
+_minilm_cache = "untried"  # -> (session, tokenizer) or None (unavailable)
+
+
+def _minilm_dir():
+    return os.environ.get("MINILM_CACHE_DIR") or os.path.join(
+        os.path.expanduser("~"), ".cache", "seo-link-checker", "minilm")
+
+
+def _minilm_bundle():
+    """(onnxruntime session, tokenizer) for all-MiniLM-L6-v2, or None
+    when the embedder is unavailable for ANY reason - packages
+    missing, model files absent and the download failing, files
+    corrupt. The two pinned model files are fetched once into a
+    local cache directory (an interrupted download leaves only a
+    .part file behind and is retried on a later run); a failure
+    disables the grey-zone signal silently for the rest of the
+    process and the ordinary miss flow runs byte-identically."""
+    global _minilm_cache
+    if _minilm_cache != "untried":
+        return _minilm_cache
+    _minilm_cache = None
+    try:
+        import onnxruntime
+        from tokenizers import Tokenizer
+        folder = _minilm_dir()
+        paths = {}
+        for name, url in _MINILM_FILES.items():
+            path = os.path.join(folder, name)
+            if not (os.path.exists(path) and os.path.getsize(path) > 100000):
+                os.makedirs(folder, exist_ok=True)
+                tmp = path + ".part"
+                with requests.get(url, stream=True, timeout=120) as resp:
+                    resp.raise_for_status()
+                    with open(tmp, "wb") as fh:
+                        for chunk in resp.iter_content(1 << 16):
+                            fh.write(chunk)
+                if os.path.getsize(tmp) <= 100000:
+                    raise ValueError("model download too small: %s" % name)
+                os.replace(tmp, path)
+            paths[name] = path
+        session = onnxruntime.InferenceSession(paths["model_quantized.onnx"],
+                                               providers=["CPUExecutionProvider"])
+        _minilm_cache = (session, Tokenizer.from_file(paths["tokenizer.json"]))
+    except Exception:
+        _minilm_cache = None
+    return _minilm_cache
+
+
+def _minilm_embed(text):
+    """One text's L2-normalized MiniLM embedding (mean-pooled over its
+    tokens), or None when the embedder is unavailable. The single
+    sequence is fed unpadded, so the attention mask is all ones and
+    the plain mean is the masked mean."""
+    bundle = _minilm_bundle()
+    if bundle is None or not text:
+        return None
+    session, tokenizer = bundle
+    try:
+        import numpy as np
+        enc = tokenizer.encode(text)
+        ids = list(enc.ids)[:256]
+        if not ids:
+            return None
+        feed = {}
+        wanted = {i.name for i in session.get_inputs()}
+        if "input_ids" in wanted:
+            feed["input_ids"] = np.array([ids], dtype=np.int64)
+        if "attention_mask" in wanted:
+            feed["attention_mask"] = np.array([[1] * len(ids)], dtype=np.int64)
+        if "token_type_ids" in wanted:
+            feed["token_type_ids"] = np.array([list(enc.type_ids)[:256]], dtype=np.int64)
+        vec = session.run(None, feed)[0][0].mean(axis=0)
+        norm = float(np.linalg.norm(vec))
+        if not norm:
+            return None
+        return vec / norm
+    except Exception:
+        return None
+
+
+def _embed_cosine(a, b):
+    try:
+        import numpy as np
+        a = np.asarray(a, dtype=float)
+        b = np.asarray(b, dtype=float)
+        denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+        return float(a @ b) / denom if denom else 0.0
+    except Exception:
+        return 0.0
+
+
+def _page_comment_texts(html, cap):
+    """Normalized text of every element that could be one comment on
+    the page - the same element population find_comment_by_text
+    searches - as candidate texts for the grey-zone comparison.
+    Texts are deduped (nested elements repeat each other)."""
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")
+    except Exception:
+        return []
+    out, seen = [], set()
+    for el in soup.find_all(True):
+        if el.name in ("script", "style", "a", "span", "b", "i", "em",
+                       "strong", "u", "small", "sub", "sup"):
+            continue
+        raw = el.get_text(" ")
+        if len(raw) > cap:
+            continue
+        txt = norm_words(raw)
+        if len(txt) >= 20 and txt not in seen:
+            seen.add(txt)
+            out.append(txt)
+    return out
+
+
+def _comment_candidate_texts(url, key, max_pages=10):
+    """Candidate comment texts from the thread: the same fetch walk
+    the comment hunt uses (next-page links followed, up to max_pages
+    pages). A rendered copy the caller already holds (check_link's
+    browser re-check) reaches the comparison separately, through
+    _comment_probable_match's extra_texts."""
+    cap = len(key) * 8 + 600
+    texts, seen = [], set()
+    visited = set()
+    current = url
+    for _ in range(max_pages):
+        if not current or current in visited:
+            break
+        visited.add(current)
+        r, _err = fetch(current)
+        if r is None or r.status_code != 200 or "html" not in r.headers.get("Content-Type", "").lower():
+            break
+        for txt in _page_comment_texts(r.text, cap):
+            if txt not in seen:
+                seen.add(txt)
+                texts.append(txt)
+        current = next_page_url(r.text, r.url or current, visited)
+    return texts
+
+
+def _comment_probable_match(url, key, extra_texts=()):
+    """The grey-zone vote: True only when the best candidate text's
+    word containment of the owner's comment (the comment key's word
+    set) lands inside the grey zone AND the MiniLM cosine between
+    the owner's comment and that candidate clears the bar. Every
+    absence or failure along the way - no candidates, containment
+    outside the zone, embedder unavailable - is a plain False, and
+    the caller runs the ordinary miss flow byte-identically."""
+    try:
+        key_words = set(key.split())
+        if len(key_words) < 3:
+            return False
+        best_text, best = None, 0.0
+        for txt in list(extra_texts) + _comment_candidate_texts(url, key):
+            words = set(txt.split())
+            if not words:
+                continue
+            c = len(key_words & words) / len(key_words)
+            if c > best:
+                best, best_text = c, txt
+        lo, hi = _GREY_ZONE
+        if best_text is None or not (lo <= best <= hi):
+            return False
+        owner_vec = _minilm_embed(key)
+        cand_vec = _minilm_embed(best_text)
+        if owner_vec is None or cand_vec is None:
+            return False
+        return _embed_cosine(owner_vec, cand_vec) >= _GREY_COSINE
+    except Exception:
+        return False
+
+
 def forum_verdict_from_html(html, final_url, target, via_browser=False):
     """Verdict for a Type = Forum row from one fetched page, or None when
     the page holds no target link at all (the ladder then continues -
@@ -1026,6 +1277,7 @@ def _seen_no_link_verdict(html, final_url, target, via_browser=True):
                     "to %s on it%s. The link needs to be added "
                     "to the page for this backlink to count.%s It will be retried "
                     "automatically." % (target, how, extra),
+            "html": html, "final_url": final_url,
         }, **meta)
     how = "(checked in a real browser)" if via_browser else "(checked in every way)"
     return dict({
@@ -1033,6 +1285,7 @@ def _seen_no_link_verdict(html, final_url, target, via_browser=True):
         "note": "Page opens, but no link to %s was found on it %s. If the post was published, its link is missing and needs "
                 "to be added to the post.%s It will be retried automatically."
                 % (target, how, extra),
+        "html": html, "final_url": final_url,
     }, **meta)
 
 
@@ -1170,7 +1423,8 @@ def reader_verdict(url, target, forum=False):
                             "copy of the page), but it could not be confirmed that the link "
                             "is inside your comment. It will be retried automatically.",
                 }
-            return {"result": "live", "note": "Link found (confirmed in a plain-text copy of the page)."}
+            return {"result": "live", "note": "Link found (confirmed in a plain-text copy of the page).",
+                    "reader_text": text}
         if mismatch is None:
             mismatch = _mismatch_url(u, want)
     if forum:
@@ -1191,10 +1445,11 @@ def reader_verdict(url, target, forum=False):
     return {
         "result": "live",
         "note": note,
+        "reader_text": text,
     }
 
 
-def pdf_verdict(url, target):
+def pdf_verdict(url, target, anchor=None):
     """Verdict for a PDF file (Type = PDF Submission rows, or any .pdf
     URL): download it and look for the target link in its link
     annotations and extracted text. Returns a verdict dict, or None
@@ -1203,7 +1458,12 @@ def pdf_verdict(url, target):
 
     A URL found in the file counts only when it names the target page
     itself (same host and same path); a file that links to the target's
-    domain but to a different page is named in the note."""
+    domain but to a different page is named in the note.
+
+    A file with almost no readable text is image-only: its words are
+    pictures, so before settling for the not-found note the rendered
+    pages get the visual check (see _pdf_visual_text) - a backlink
+    that can be seen in the document counts as seen, never as found."""
     import io
 
     want = target_parts(target)
@@ -1230,9 +1490,12 @@ def pdf_verdict(url, target):
     try:
         reader = PdfReader(io.BytesIO(data))
         hay = []
+        text_chars = 0
         for page in reader.pages:
             try:
-                hay.append(page.extract_text() or "")
+                page_text = page.extract_text() or ""
+                text_chars += len(page_text.strip())
+                hay.append(page_text)
             except Exception:
                 pass
             for annot in (page.get("/Annots") or []):
@@ -1254,6 +1517,14 @@ def pdf_verdict(url, target):
                 return {"result": "live", "note": "Link found in the PDF file."}
             if mismatch is None:
                 mismatch = _mismatch_url(u, want)
+    if text_chars < _PDF_NEAR_EMPTY:
+        # An image-only file: the readable search above could never
+        # see a backlink that is plainly visible in the rendered
+        # document, so the visual check gets its turn before the
+        # not-found note below is settled on.
+        seen_text = _pdf_visual_text(data)
+        if seen_text and _visual_hit(seen_text, target, anchor):
+            return {"result": "live", "note": VISUAL_PDF_NOTE}
     note = "The PDF file was read, but your link was not found in it."
     if mismatch:
         note += " " + mismatch_sentence(mismatch, target)
@@ -1268,8 +1539,314 @@ def pdf_verdict(url, target):
     }
 
 
+# --------------------------------------------------------------------------
+# Visual check (owner, 2026-11-10): a backlink that exists only as
+# pixels - visible in the rendered document or image, but not
+# downloadable, not readable text and not a clickable link. The notes
+# below are worded so no reader can mistake them for a found link:
+# they never use the link-found wording, and a visual verdict is a
+# plain Live verdict (no comment flags), so the row's index rounds
+# proceed exactly like any other Live row's.
+# --------------------------------------------------------------------------
+VISUAL_PDF_NOTE = ("The backlink can be seen in the document, but it is not a clickable link. "
+                   "It was found by reading a picture of the page.")
+VISUAL_IMAGE_NOTE = ("The backlink can be seen in the image, but it is not a clickable link. "
+                     "It was found by reading the image.")
+_PDF_NEAR_EMPTY = 50  # readable characters below which a PDF counts as image-only
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff")
+
+
+# The OCR engine is RapidOCR (PP-OCR ONNX models inside the pip
+# wheel - Apache-2.0, no system binary): the bench (2026-11-10) read
+# the target URL exactly on every test image with it, while the
+# tesseract program is not installed here and apt is unreliable.
+# pip-only also travels anywhere the script runs.
+_OCR_LOW_YIELD = 24  # characters; a first pass reading less retries once
+_rapidocr_engine_cache = "untried"  # -> engine object, or None (unavailable)
+
+
+def _rapidocr_engine():
+    """The shared RapidOCR engine, built once per process (model load
+    takes seconds). None when the package - or its onnxruntime
+    backend - is unavailable: every visual path then degrades to
+    'no visual verdict', exactly as it did when the tesseract
+    program was missing."""
+    global _rapidocr_engine_cache
+    if _rapidocr_engine_cache != "untried":
+        return _rapidocr_engine_cache
+    _rapidocr_engine_cache = None
+    try:
+        from rapidocr import RapidOCR
+        _rapidocr_engine_cache = RapidOCR()
+    except Exception:
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+            _rapidocr_engine_cache = RapidOCR()
+        except Exception:
+            _rapidocr_engine_cache = None
+    return _rapidocr_engine_cache
+
+
+def _rapidocr_pass(pil_image):
+    """One OCR pass over a PIL Image: its text ("" when the engine ran
+    but read nothing), or None when OCR cannot run here at all."""
+    engine = _rapidocr_engine()
+    if engine is None:
+        return None
+    try:
+        out = engine(pil_image)
+    except Exception:
+        return None
+    txts = getattr(out, "txts", None)
+    if txts is None and isinstance(out, (tuple, list)):
+        # rapidocr_onnxruntime shape: (result, elapse), where result is
+        # a list of [box, text, score] - or None when nothing was read.
+        result = out[0] if out else None
+        txts = [item[1] for item in result if item and len(item) > 1] if result else []
+    if not txts:
+        return ""
+    return "\n".join(str(t) for t in txts)
+
+
+def _ocr_retry_image(pil_image):
+    """The retry copy for a low-yield first pass: greyscale, upscaled
+    2x and binarized - the preprocessing that rescues faint or small
+    print (bench note, 2026-11-10: preprocessing matters more than
+    the engine choice)."""
+    from PIL import Image
+    img = pil_image.convert("L")
+    w, h = img.size
+    if w and h:
+        img = img.resize((w * 2, h * 2), Image.LANCZOS)
+    return img.point(lambda p: 255 if p > 160 else 0)
+
+
+def _ocr_image(pil_image):
+    """OCR one image (a PIL Image) and return its text - or None when
+    OCR cannot run here at all. This is the ONLY place the OCR engine
+    is called, so a missing engine degrades every visual path to
+    'no visual verdict' instead of an error. A first pass that reads
+    very little gets ONE retry on an upscaled, binarized copy before
+    its result stands; when the retry reads something different, both
+    readings are kept, so a short correct first read (a bare URL) is
+    never displaced by a longer noisy one."""
+    text = _rapidocr_pass(pil_image)
+    if text is None or len(text.strip()) >= _OCR_LOW_YIELD:
+        return text
+    try:
+        retry = _rapidocr_pass(_ocr_retry_image(pil_image))
+    except Exception:
+        retry = None
+    if retry and retry.strip() and retry.strip() != text.strip():
+        return (text + "\n" + retry) if text.strip() else retry
+    return text
+
+
+def _pdf_visual_text(data, max_pages=3):
+    """Render up to the first max_pages pages of a PDF (raw bytes) at
+    about 200 dpi and OCR them. Returns the combined OCR text (""
+    when OCR ran but read nothing), or None when rendering or OCR is
+    unavailable - the caller then keeps the readable check's verdict,
+    exactly as before the visual check existed."""
+    import io
+    try:
+        try:
+            import pymupdf
+        except Exception:
+            import fitz as pymupdf
+        from PIL import Image
+    except Exception:
+        return None
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception:
+        return None
+    texts = []
+    try:
+        zoom = pymupdf.Matrix(200 / 72.0, 200 / 72.0)
+        for i in range(min(len(doc), max_pages)):
+            try:
+                pix = doc[i].get_pixmap(matrix=zoom)
+                img = Image.open(io.BytesIO(pix.tobytes("png")))
+                img.load()
+            except Exception:
+                continue
+            page_text = _ocr_image(img)
+            if page_text is not None:
+                texts.append(page_text)
+    except Exception:
+        return None
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+    if not texts:
+        return None
+    return "\n".join(texts)
+
+
+def _image_visual_text(data):
+    """OCR an image file's raw bytes: its text, "" when OCR ran but
+    read nothing, or None when the bytes are not a readable image or
+    OCR is unavailable."""
+    import io
+    if not data:
+        return None
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        img = img.convert("RGB")
+    except Exception:
+        return None
+    return _ocr_image(img)
+
+
+def _squash(text):
+    """Remove ALL whitespace and lowercase: OCR breaks words and URLs
+    with spaces and line breaks ('gym route . com'), so the visual
+    search compares squashed text against squashed needles."""
+    return re.sub(r"\s+", "", text or "").lower()
+
+
+def _visual_needles(target, anchor=None):
+    """What the visual search looks for: the target page's host + path,
+    the target exactly as written in the sheet, and the anchor text -
+    each squashed the same way as the OCR text."""
+    needles = []
+
+    def add_urlish(raw):
+        n = _squash(raw)
+        for scheme in ("https://", "http://"):
+            if n.startswith(scheme):
+                n = n[len(scheme):]
+                break
+        if len(n) >= 6 and n not in needles:
+            needles.append(n)
+
+    want = target_parts(target)
+    if want:
+        host, path = want
+        add_urlish(host if path == "/" else host + path)
+    add_urlish(target)
+    a = _squash(anchor)
+    for scheme in ("https://", "http://"):
+        if a.startswith(scheme):
+            a = a[len(scheme):]
+            break
+    if len(a) >= 4 and a not in needles:
+        needles.append(a)
+    return needles
+
+
+def _visual_hit(ocr_text, target, anchor=None):
+    """Whether the target (or the anchor) can be SEEN in OCR text.
+    A hit means 'visible', never 'a clickable link was found'."""
+    if not ocr_text:
+        return False
+    hay = _squash(ocr_text)
+    if not hay:
+        return False
+    return any(n in hay for n in _visual_needles(target, anchor))
+
+
+def pick_main_image(html, base_url):
+    """The image an Image Submission page is showing: the og:image
+    when the page names one, else the largest <img> by its
+    width/height attributes, else the first usable <img>."""
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")
+    except Exception:
+        return None
+    og = (soup.find("meta", attrs={"property": "og:image"})
+          or soup.find("meta", attrs={"name": "og:image"}))
+    if og is not None and (og.get("content") or "").strip():
+        return urljoin(base_url, og["content"].strip())
+    best, best_area, first = None, -1, None
+    for img in soup.find_all("img"):
+        src = (img.get("src") or "").strip()
+        if not src or src.startswith("data:"):
+            continue
+        absolute = urljoin(base_url, src)
+        if first is None:
+            first = absolute
+        try:
+            area = int(img.get("width") or 0) * int(img.get("height") or 0)
+        except (TypeError, ValueError):
+            area = 0
+        if area > best_area:
+            best, best_area = absolute, area
+    return best or first
+
+
+def _fetch_bytes(url):
+    """Download a URL and return its raw bytes, or None."""
+    r, _err = fetch(url)
+    if r is None or r.status_code != 200:
+        return None
+    data = getattr(r, "content", None)
+    if data is None:
+        data = (r.text or "").encode("utf-8", "ignore")
+    return data
+
+
+def image_visual_verdict(url, target, anchor=None):
+    """Visual check for an Image Submission row: read the page's main
+    image (og:image / largest <img> / the backlink URL itself when it
+    points straight at an image file) with OCR and look for the
+    backlink in what can be seen. Returns a Live verdict dict when
+    the target or anchor is visible in the image, else None - the
+    row then keeps whatever verdict the normal check reached."""
+    if not target_parts(target):
+        return None
+    r, _err = fetch(url)
+    if r is None or r.status_code != 200:
+        return None
+    ctype = (r.headers.get("Content-Type") or "").lower()
+    path = url.lower().split("?")[0].split("#")[0]
+    if ctype.startswith("image/") or path.endswith(_IMAGE_EXTS):
+        data = getattr(r, "content", None)
+        if data is None:
+            data = (r.text or "").encode("utf-8", "ignore")
+        seen_text = _image_visual_text(data)
+        if seen_text and _visual_hit(seen_text, target, anchor):
+            return {"result": "live", "note": VISUAL_IMAGE_NOTE}
+        return None
+    img_url = pick_main_image(r.text or "", r.url or url)
+    if not img_url:
+        return None
+    data = _fetch_bytes(img_url)
+    if data is None:
+        return None
+    seen_text = _image_visual_text(data)
+    if seen_text and _visual_hit(seen_text, target, anchor):
+        return {"result": "live", "note": VISUAL_IMAGE_NOTE}
+    return None
+
+
+def _image_fallback(result, url, target, anchor=None):
+    """Last resort for an Image Submission row whose normal check did
+    not confirm a clickable link: look for the backlink as pixels in
+    the page's main image. A confirmed clickable verdict (or a
+    comment verdict), a 404, and a could-not-reach verdict are never
+    overridden - the visual check only replaces a 'page seen / could
+    not confirm, link missing' outcome."""
+    kind = result.get("result")
+    if kind == "live":
+        if result.get("comment") or result.get("comment_found"):
+            return result
+        note = result.get("note") or ""
+        if note.startswith("Link found") or note.startswith("Comment link found"):
+            return result
+    elif kind != "manual":
+        return result
+    verdict = image_visual_verdict(url, target, anchor)
+    return verdict if verdict is not None else result
+
+
 def check_link(url, target, forum=False, community=False, comment_mode=False, hosts=None,
-               today=None, prev_miss_date=None):
+               today=None, prev_miss_date=None, anchor=None):
     """Return {"result": live|gone|manual|retry, "note": text}.
     forum=True for Type = Forum rows, whose link must be found inside a
     comment / reply area - see forum_scan. community=True for Type =
@@ -1281,7 +1858,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     the thread; finding it settles Live, and a link inside it settles
     the Index status."""
     if url.lower().split("?")[0].split("#")[0].endswith(".pdf"):
-        verdict = pdf_verdict(url, target)
+        verdict = pdf_verdict(url, target, anchor)
         if verdict is not None:
             return verdict
     if comment_mode:
@@ -1296,6 +1873,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                     return {"result": "live", "comment_found": True,
                             "note": "Your comment was found on the page, but it does not contain your link."}
                 status, final, html = fetch_with_browser(url)
+                browser_texts = []
                 if status is not None and 200 <= status < 300 and html:
                     f2, l2, _n2 = find_comment_by_text(html, final or url, key, hosts or set())
                     if f2 and l2:
@@ -1305,6 +1883,17 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                         return {"result": "live", "comment_found": True,
                                 "note": "Your comment was found on the page, but it does not contain "
                                         "your link (checked in a real browser)."}
+                    browser_texts = _page_comment_texts(html, len(key) * 8 + 600)
+                if _comment_probable_match(url, key, browser_texts):
+                    # Grey-zone signal (2026-11-10): a very similar
+                    # comment IS on the page - probably the owner's,
+                    # lightly edited - so this check is not a clean
+                    # miss: no status is set from the signal, the
+                    # day-1/day-2 climb to 404 does not advance (the
+                    # note carries no miss wording for either
+                    # checker's parser to date from), and the row
+                    # simply keeps being checked.
+                    return {"result": "manual", "note": COMMENT_PROBABLE_NOTE}
                 if (prev_miss_date is not None and today is not None
                         and prev_miss_date < today):
                     # Second miss, on a later day than the first: the
@@ -1358,7 +1947,12 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
             # the browser: a live page with the link missing takes the
             # Live status (owner's page-alive rule), not the
             # could-not-be-confirmed note below.
-            return {"result": "live", "note": seen_no_link["note"]}
+            settled = {"result": "live", "note": seen_no_link["note"]}
+            if seen_no_link.get("html"):
+                settled["html"] = seen_no_link["html"]
+            if seen_no_link.get("final_url"):
+                settled["final_url"] = seen_no_link["final_url"]
+            return settled
         return {
             "result": "manual",
             "note": "The site blocked the automatic check (HTTP %d). Manual check: the page "
@@ -1372,7 +1966,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     ctype = r.headers.get("Content-Type", "").lower()
     if "html" not in ctype and "xml" not in ctype:
         if "pdf" in ctype:
-            verdict = pdf_verdict(url, target)
+            verdict = pdf_verdict(url, target, anchor)
             if verdict is not None:
                 return verdict
         return {"result": "manual", "note": "The link does not open a normal web page (for example, it opens a PDF file). Check by hand."}
@@ -1415,11 +2009,12 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                 return verdict
             verdict = reader_verdict(url, target, forum=forum)
             if verdict is not None:
+                verdict.setdefault("html", b_html)
                 for k, v in page_meta(b_html).items():
                     verdict.setdefault(k, v)
                 return verdict
             seen = _seen_no_link_verdict(b_html, b_final, target)
-            return {"result": "live", "note": seen["note"]}
+            return {"result": "live", "note": seen["note"], "html": b_html, "final_url": b_final}
 
     if forum:
         verdict = forum_verdict_from_html(r.text, r.url, target)
@@ -1475,6 +2070,7 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     if verdict is None:
         verdict = reader_verdict(url, target)
     if verdict is not None:
+        verdict.setdefault("html", r.text)
         for k, v in page_meta(r.text).items():
             verdict.setdefault(k, v)
         return verdict
@@ -1493,12 +2089,14 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
             "note": "Page opens and mentions your domain, but there is no clickable link "
                     "to %s on it. The link needs to be added to the page for this "
                     "backlink to count.%s It will be retried automatically." % (target, extra),
+            "html": r.text,
         }, **meta)
     return dict({
         "result": "live",
         "note": "Page opens, but no link to %s was found on it (checked in every "
                 "way). If the post was published, its link is missing and needs "
                 "to be added to the post.%s It will be retried automatically." % (target, extra),
+        "html": r.text,
     }, **meta)
 
 
@@ -1804,6 +2402,590 @@ def fetch_metrics(hosts, pause=2.0):
 
 
 # --------------------------------------------------------------------------
+# Content score (owner, 2026-11-10): the 0-100 quality score of the
+# published article behind a backlink row, under the rubric in
+# SCORE_RUBRIC.md - the browser extension implements the same rubric
+# and must produce the same score for the same article. Only
+# article-like Types are scored, and only from the page copy the
+# row's own check already obtained in this run: verdict dicts carry
+# that copy under "html" (the page as served or rendered) or
+# "reader_text" (the reader service's Markdown copy). No extra page
+# fetch is ever made for scoring; a page no method could read is
+# never scored.
+# --------------------------------------------------------------------------
+SCORE_ARTICLE_TYPES = frozenset({
+    "blog submission", "guest posting", "web 2.0", "press release",
+    "podcast", "google stack",
+})
+# Component weights (points) - pinned by SCORE_RUBRIC.md.
+SCORE_UNIQ_POINTS = 25
+SCORE_BRIEF_POINTS = 25
+SCORE_LINKS_POINTS = 20
+SCORE_SUBSTANCE_POINTS = 20
+SCORE_HYGIENE_POINTS = 10
+# Uniqueness bands (embedding cosine) and the word-overlap fallback's
+# own bands - word overlap runs on a lower scale than cosine.
+UNIQ_COS_FULL = 0.50    # cosine at or below -> full points
+UNIQ_COS_MID = 0.65     # cosine here -> 15 points
+UNIQ_COS_DUP = 0.80     # cosine at or above -> the near-duplicate band (0-5)
+UNIQ_COS_SAME = 0.95    # cosine at or above -> 0 points
+UNIQ_OVL_FULL = 0.40
+UNIQ_OVL_MID = 0.55
+UNIQ_OVL_DUP = 0.75
+UNIQ_OVL_SAME = 0.90
+_UNIQ_COS_ANCHORS = ((UNIQ_COS_FULL, 25.0), (UNIQ_COS_MID, 15.0),
+                     (UNIQ_COS_DUP, 5.0), (UNIQ_COS_SAME, 0.0))
+_UNIQ_OVL_ANCHORS = ((UNIQ_OVL_FULL, 25.0), (UNIQ_OVL_MID, 15.0),
+                     (UNIQ_OVL_DUP, 5.0), (UNIQ_OVL_SAME, 0.0))
+_WORD_ANCHORS = ((0, 0.0), (300, 5.0), (600, 10.0), (900, 13.0), (1200, 14.0))
+_GENERIC_ANCHORS = frozenset({
+    "click here", "here", "read more", "learn more", "this page",
+    "this site", "link", "website", "visit", "more",
+})
+_CONTENT_HINTS = ("article-content", "post-content", "entry-content",
+                  "post-body", "article-body", "content-body", "story-body")
+_CHROME_TAGS = ("nav", "footer", "aside", "form", "script", "style",
+                "noscript", "iframe", "button", "select", "textarea")
+
+
+def _round_half_up(x):
+    """Round to the nearest whole number, halves up - the rounding
+    SCORE_RUBRIC.md fixes for both implementations (Python's round()
+    would banker's-round, JavaScript's Math.round() would not)."""
+    import math
+
+    return int(math.floor(x + 0.5))
+
+
+def _interp(anchors, x):
+    """Piecewise-linear value of x through sorted (x, y) anchors,
+    clamped to the end values outside the anchor range."""
+    if x <= anchors[0][0]:
+        return anchors[0][1]
+    for (x0, y0), (x1, y1) in zip(anchors, anchors[1:]):
+        if x <= x1:
+            if x1 == x0:
+                return y1
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return anchors[-1][1]
+
+
+def _serial_join(parts):
+    """'a' / 'a and b' / 'a, b and c' - the note style used across the
+    sheet's sentences (no Oxford comma)."""
+    parts = [p for p in parts if p]
+    if len(parts) <= 1:
+        return "".join(parts)
+    return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _score_words(text):
+    """Word tokens of a text: whitespace-split pieces that carry at
+    least one letter or digit (a stray '-' or '|' is not a word)."""
+    return [w for w in (text or "").split() if any(ch.isalnum() for ch in w)]
+
+
+def _phrase_hit(topic_norm, field_norm):
+    """Whether the topic phrase appears in a field, both already
+    norm_words()-normalized: the exact phrase as a substring, or -
+    for phrases of 3+ words - at least 60% of its words present; a
+    1-2 word phrase needs all of its words present."""
+    tw = topic_norm.split()
+    if not tw or not field_norm:
+        return False
+    if topic_norm in field_norm:
+        return True
+    fw = set(field_norm.split())
+    if len(tw) <= 2:
+        return all(w in fw for w in tw)
+    return sum(1 for w in tw if w in fw) / len(tw) >= 0.6
+
+
+def _score_topic(keyword, target):
+    """The topic the brief component judges: the sheet's Keyword /
+    anchor, normalized. A bare-URL or bare-domain anchor names no
+    topic, so the topic is derived from the target page's path slug
+    instead (dashes and underscores become spaces, pure numbers
+    dropped). '' when no topic can be derived at all."""
+    kw = (keyword or "").strip()
+    if kw and "://" not in kw and not re.fullmatch(r"[\w.-]+\.[a-z]{2,}(/\S*)?", kw):
+        words = norm_words(kw)
+        if words:
+            return words
+    parts = target_parts(target)
+    if parts:
+        slug = unquote(parts[1]).replace("-", " ").replace("_", " ").replace("/", " ")
+        words = " ".join(w for w in norm_words(slug).split() if not w.isdigit())
+        if len(words) >= 3:
+            return words
+    return ""
+
+
+def _main_container(soup):
+    """The page's main content element: the <article>, <main> or
+    content-named element holding the most words (at least 40), else
+    the <body>. Returns (element, is_body_fallback)."""
+    cands = list(soup.find_all(["article", "main"]))
+    for el in soup.find_all(True):
+        ident = ((el.get("id") or "") + " " + " ".join(el.get("class") or [])).lower()
+        if any(h in ident for h in _CONTENT_HINTS):
+            cands.append(el)
+    best, best_n, seen = None, 0, set()
+    for el in cands:
+        if id(el) in seen:
+            continue
+        seen.add(id(el))
+        n = len(_score_words(el.get_text(" ")))
+        if n > best_n:
+            best, best_n = el, n
+    if best is not None and best_n >= 40:
+        return best, False
+    return (soup.body or soup), True
+
+
+def _finish_features(f):
+    """Word / sentence statistics over the extracted main text."""
+    words = _score_words(f["main_text"])
+    f["word_count"] = len(words)
+    segs = [s for s in re.split(r"[.!?]+", f["main_text"]) if _score_words(s)]
+    f["sentence_count"] = len(segs)
+    f["avg_sentence"] = (len(words) / len(segs)) if segs else 0.0
+    f["numbers"] = len(re.findall(r"\d+", f["main_text"]))
+    f["opening"] = " ".join(words[:120])
+    return f
+
+
+def _features_from_html(html, base_url, target):
+    soup = BeautifulSoup(html or "", "html.parser")
+    title = page_meta(html).get("title") or ""
+    desc = ""
+    tag = soup.find("meta", attrs={"name": re.compile(r"^description$", re.I)})
+    if tag is not None:
+        desc = (tag.get("content") or "").strip()
+    h1_texts = [" ".join(h.get_text(" ").split()) for h in soup.find_all("h1")]
+    want = target_parts(target)
+    anchors = []
+    if want:
+        base_host = host_of(base_url)
+        for a in soup.find_all("a", href=True):
+            absolute = unwrap_redirect(urljoin(base_url, a["href"].strip()), base_host)
+            if _is_target_link(absolute, want):
+                anchors.append(" ".join(a.get_text(" ").split()))
+    container, is_body = _main_container(soup)
+    headings = [" ".join(h.get_text(" ").split())
+                for h in container.find_all(["h1", "h2", "h3", "h4", "h5", "h6"])]
+    strip = list(_CHROME_TAGS) + (["header"] if is_body else [])
+    for t in container.find_all(strip):
+        t.decompose()
+    images = container.find_all("img")
+    page_host = host_of(base_url)
+    t_host = want[0] if want else ""
+    outbound = 0
+    for a in container.find_all("a", href=True):
+        href = (a["href"] or "").strip()
+        if not href or href.lower().startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+            continue
+        h = host_of(urljoin(base_url, href))
+        if h and h != page_host and h != t_host:
+            outbound += 1
+    return _finish_features({
+        "source": "html",
+        "title": title,
+        "meta_desc": desc,
+        "desc_known": True,
+        "h1_texts": h1_texts,
+        "h1_count": len(h1_texts),
+        "headings": headings,
+        "main_text": " ".join(container.get_text(" ").split()),
+        "target_anchors": anchors,
+        "outbound": outbound,
+        "images_total": len(images),
+        "images_alt": sum(1 for im in images if (im.get("alt") or "").strip()),
+        "has_list": any(len(lst.find_all("li")) >= 3
+                        for lst in container.find_all(["ul", "ol"])),
+    })
+
+
+_MD_LINK_FULL = re.compile(r"!?\[([^\]]*)\]\((https?://[^)\s]+)\)")
+_MD_IMG = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)\)")
+
+
+def _md_clean(text):
+    return " ".join(re.sub(r"[*_`]+", "", text or "").split())
+
+
+def _features_from_reader(text, base_url, target):
+    """Features from a reader-service Markdown copy, for the rows no
+    HTML could be obtained for. The meta description cannot be seen
+    in a copy (desc_known=False); headings, links and images come
+    from the Markdown syntax itself."""
+    lines = (text or "").splitlines()
+    title = ""
+    for ln in lines[:6]:
+        if ln.startswith("Title:"):
+            title = ln[len("Title:"):].strip()
+            break
+    body_lines, started = [], False
+    for ln in lines:
+        if not started and ln.startswith("Markdown Content:"):
+            started = True
+            continue
+        if started:
+            body_lines.append(ln)
+    if not body_lines:
+        body_lines = [ln for ln in lines
+                      if not ln.startswith(("Title:", "URL Source:", "Warning:"))]
+    body = "\n".join(body_lines)
+    headings, h1_texts = [], []
+    for ln in body_lines:
+        m = re.match(r"^(#{1,6})\s+(.*)$", ln.strip())
+        if m:
+            headings.append(_md_clean(m.group(2)))
+            if len(m.group(1)) == 1:
+                h1_texts.append(_md_clean(m.group(2)))
+    want = target_parts(target)
+    page_host = host_of(base_url)
+    t_host = want[0] if want else ""
+    anchors, outbound = [], 0
+    for m in _MD_LINK_FULL.finditer(body):
+        if m.group(0).startswith("!"):
+            continue
+        if want and _is_target_link(m.group(2), want):
+            anchors.append(_md_clean(m.group(1)))
+        h = host_of(m.group(2))
+        if h and h != page_host and h != t_host:
+            outbound += 1
+    images = _MD_IMG.findall(body)
+    text_only = _MD_IMG.sub(" ", body)
+    text_only = _MD_LINK_FULL.sub(
+        lambda m: "" if m.group(0).startswith("!") else m.group(1), text_only)
+    text_only = re.sub(r"^#{1,6}\s+", "", text_only, flags=re.M)
+    text_only = _md_clean(text_only)
+    bullets = len(re.findall(r"^\s*(?:[-*]|\d+\.)\s+\S", body, flags=re.M))
+    return _finish_features({
+        "source": "reader",
+        "title": title,
+        "meta_desc": "",
+        "desc_known": False,
+        "h1_texts": h1_texts,
+        "h1_count": len(h1_texts),
+        "headings": headings,
+        "main_text": text_only,
+        "target_anchors": anchors,
+        "outbound": outbound,
+        "images_total": len(images),
+        "images_alt": sum(1 for alt, _src in images if alt.strip()),
+        "has_list": bullets >= 3,
+    })
+
+
+def extract_score_features(html=None, reader_text=None, base_url="", target=""):
+    """The article facts the score judges, from the page copy a check
+    already obtained (HTML preferred - it carries the full page
+    facts). None when the check obtained neither."""
+    if html:
+        return _features_from_html(html, base_url, target)
+    if reader_text:
+        return _features_from_reader(reader_text, base_url, target)
+    return None
+
+
+def _uniq_sentence(sim, method):
+    if sim is None:
+        return ("Uniqueness: the only article checked in this run, so there was "
+                "nothing to compare it with.")
+    if method == "cosine":
+        if sim < UNIQ_COS_FULL:
+            return "Uniqueness: clearly different from your other articles."
+        if sim < UNIQ_COS_MID:
+            return ("Uniqueness: some overlap with another of your articles "
+                    "(similarity %.2f), but it is mostly different." % sim)
+        if sim < UNIQ_COS_DUP:
+            return ("Uniqueness: quite close to another of your articles "
+                    "(similarity %.2f); parts of it may repeat." % sim)
+        return ("Uniqueness: very close to another article you published "
+                "(similarity %.2f); it may be counted as a duplicate." % sim)
+    if sim < UNIQ_OVL_FULL:
+        sent = "Uniqueness: clearly different from your other articles."
+    elif sim < UNIQ_OVL_MID:
+        sent = ("Uniqueness: some overlap with another of your articles "
+                "(word overlap %.2f), but it is mostly different." % sim)
+    elif sim < UNIQ_OVL_DUP:
+        sent = ("Uniqueness: quite close to another of your articles "
+                "(word overlap %.2f); parts of it may repeat." % sim)
+    else:
+        sent = ("Uniqueness: very close to another article you published "
+                "(word overlap %.2f); it may be counted as a duplicate." % sim)
+    return sent + " Checked by word overlap because the matching model was unavailable."
+
+
+def _brief_component(f, topic):
+    pts = 0.0
+    hit_title = hit_opening = False
+    hit_headings = 0
+    if topic:
+        title_field = norm_words(f["title"] + " " + " ".join(f["h1_texts"]))
+        hit_title = _phrase_hit(topic, title_field)
+        hit_headings = sum(1 for h in f["headings"] if _phrase_hit(topic, norm_words(h)))
+        hit_opening = _phrase_hit(topic, norm_words(f["opening"]))
+        if hit_title:
+            pts += 8
+        if hit_headings:
+            pts += 5
+        if hit_opening:
+            pts += 5
+    n_head = len(f["headings"])
+    pts += {0: 0, 1: 2, 2: 4}.get(n_head, 7)
+    occ, ded = 0, 0
+    if topic and f["word_count"]:
+        occ = norm_words(f["main_text"]).count(topic)
+        density = occ * 100.0 / f["word_count"]
+        if density > 3.0:
+            ded = 10
+        elif density > 1.5:
+            ded = 5
+    pts = max(0.0, pts - ded)
+    if not topic:
+        sent = ("Brief: no keyword is set in the sheet, so the topic coverage "
+                "could not be judged.")
+    else:
+        present, missing = [], []
+        (present if hit_title else missing).append("the title")
+        (present if hit_opening else missing).append("the opening")
+        if hit_headings:
+            present.append("%d heading%s" % (hit_headings, "" if hit_headings == 1 else "s"))
+        else:
+            missing.append("any heading")
+        if not missing:
+            sent = "Brief: the keyword is in %s." % _serial_join(present)
+        elif not present:
+            sent = ("Brief: the keyword does not appear in the title, the opening "
+                    "or any heading.")
+        else:
+            sent = ("Brief: the keyword is in %s, but it is missing from %s."
+                    % (_serial_join(present), _serial_join(missing)))
+    if n_head == 0:
+        sent += " The article has no headings."
+    elif n_head < 3:
+        sent += " The article has only %d heading%s." % (n_head, "" if n_head == 1 else "s")
+    if ded:
+        sent += (" The keyword is repeated too often (%d times in %d words)."
+                 % (occ, f["word_count"]))
+    return _round_half_up(pts), sent
+
+
+def _anchor_kind(anchor_text, topic, target):
+    raw = " ".join((anchor_text or "").split())
+    if not raw:
+        return "generic"
+    tgt = (target or "").strip().lower().rstrip("/")
+    naked_in = {_squash(tgt),
+                _squash(tgt.replace("https://", "").replace("http://", "")),
+                _squash(target_host(target) or "")}
+    if _squash(raw) in naked_in and re.search(r"\.[a-z]{2,}", raw):
+        return "naked"
+    if topic and norm_words(raw) == topic:
+        return "exact"
+    if norm_words(raw) in _GENERIC_ANCHORS:
+        return "generic"
+    return "natural"
+
+
+def _links_component(f, target, topic):
+    anchors = f["target_anchors"]
+    if not anchors:
+        return 0, ("Links: your link is not on the page, so this part scores "
+                   "nothing until the link is added.")
+    pts = 10.0
+    judged = anchors[0]
+    kind = _anchor_kind(judged, topic, target)
+    pts += {"natural": 6, "naked": 4, "exact": 3, "generic": 2}[kind]
+    judged_norm = norm_words(judged)
+    same = (sum(1 for a in anchors if norm_words(a) == judged_norm)
+            if judged_norm else 1)
+    if same >= 4:
+        pts -= 3
+    elif same == 3:
+        pts -= 1
+    ob = f["outbound"]
+    pts += 4 if ob <= 15 else 3 if ob <= 30 else 1 if ob <= 50 else 0
+    shown = judged[:60]
+    if kind == "natural":
+        sent = 'Links: your link is present with a natural anchor ("%s").' % shown
+    elif kind == "exact":
+        sent = ('Links: your link is present, but the anchor is the exact keyword '
+                '("%s"), which looks over-optimized.' % shown)
+    elif kind == "naked":
+        sent = "Links: your link is present as the bare web address."
+    elif judged_norm:
+        sent = ('Links: your link is present, but the anchor ("%s") does not say '
+                "where it goes." % shown)
+    else:
+        sent = ("Links: your link is present, but its anchor has no text, so it "
+                "does not say where it goes.")
+    if same >= 3:
+        sent += " The same anchor is used %d times." % same
+    if ob > 30:
+        sent += " The article also carries %d links to other sites, which is a lot." % ob
+    elif ob > 15:
+        sent += " The article also carries %d links to other sites." % ob
+    return _round_half_up(max(0.0, pts)), sent
+
+
+def _substance_component(f):
+    wc = f["word_count"]
+    pts = _interp(_WORD_ANCHORS, wc)
+    avg, ns = f["avg_sentence"], f["sentence_count"]
+    if ns >= 3:
+        if 10 <= avg <= 22:
+            pts += 3
+        elif 7 <= avg < 10 or 22 < avg <= 28:
+            pts += 2
+        elif 5 <= avg < 7 or 28 < avg <= 35:
+            pts += 1
+    evidence = f["numbers"] + (3 if f["has_list"] else 0)
+    pts += 3 if evidence >= 3 else 1 if evidence >= 1 else 0
+    if wc < 300:
+        sent = "Substance: only %d words, which is thin." % wc
+    else:
+        phrase = "."
+        if ns >= 3:
+            if 10 <= avg <= 22:
+                phrase = ", easy to read."
+            elif 7 <= avg < 10:
+                phrase = ", in short, choppy sentences."
+            elif 5 <= avg < 7:
+                phrase = ", in very short, broken sentences."
+            elif 22 < avg <= 28:
+                phrase = ", in long sentences."
+            elif 28 < avg <= 35:
+                phrase = ", in very long sentences."
+            elif avg > 35:
+                phrase = ", in extremely long sentences."
+        sent = "Substance: %d words%s" % (wc, phrase)
+    if evidence == 0:
+        sent += " It has no numbers or lists to make it concrete."
+    return _round_half_up(pts), sent
+
+
+def _hygiene_component(f):
+    pts = 0.0
+    frags = []
+    title = f["title"]
+    if not title:
+        frags.append("the title is missing")
+    elif 10 <= len(title) <= 70:
+        pts += 3
+    else:
+        pts += 1
+        frags.append("the title is %d characters (best is 10 to 70)" % len(title))
+    if not f["desc_known"]:
+        frags.append("the description could not be checked from the plain-text copy")
+    elif not f["meta_desc"]:
+        frags.append("the description is missing")
+    elif len(f["meta_desc"]) >= 40:
+        pts += 3
+    else:
+        pts += 1
+        frags.append("the description is short (%d characters)" % len(f["meta_desc"]))
+    if f["h1_count"] == 1:
+        pts += 2
+    elif f["h1_count"] == 0:
+        frags.append("there is no main heading (H1)")
+    else:
+        frags.append("there are %d main headings (H1) instead of one" % f["h1_count"])
+    mt, ma = f["images_total"], f["images_alt"]
+    if mt == 0:
+        pts += 2
+    elif ma == mt:
+        pts += 2
+    elif ma * 2 > mt:
+        pts += 2
+        frags.append("%d of %d images have no alt text" % (mt - ma, mt))
+    elif ma >= 1:
+        pts += 1
+        frags.append("%d of %d images have no alt text" % (mt - ma, mt))
+    else:
+        frags.append("%d of %d images have no alt text" % (mt, mt))
+    if not frags:
+        if mt:
+            sent = ("Hygiene: title, description, one main heading and image alt "
+                    "text are all in place.")
+        else:
+            sent = ("Hygiene: title, description and one main heading are in "
+                    "place; the article has no images.")
+    else:
+        sent = "Hygiene: " + _serial_join(frags) + "."
+    return _round_half_up(pts), sent
+
+
+def score_article(features, target, topic, sim, sim_method):
+    """One article's (total, detail, parts) from its extracted
+    features. sim is the row's maximum similarity against the run's
+    corpus (None when the corpus was empty), sim_method 'cosine' or
+    'overlap' - the method of the pair that produced the maximum."""
+    if sim is None:
+        u_pts = SCORE_UNIQ_POINTS
+    elif sim_method == "cosine":
+        u_pts = _round_half_up(_interp(_UNIQ_COS_ANCHORS, sim))
+    else:
+        u_pts = _round_half_up(_interp(_UNIQ_OVL_ANCHORS, sim))
+    b_pts, b_sent = _brief_component(features, topic)
+    l_pts, l_sent = _links_component(features, target, topic)
+    s_pts, s_sent = _substance_component(features)
+    h_pts, h_sent = _hygiene_component(features)
+    parts = {"uniqueness": u_pts, "brief": b_pts, "links": l_pts,
+             "substance": s_pts, "hygiene": h_pts}
+    total = max(0, min(100, sum(parts.values())))
+    detail = " ".join([_uniq_sentence(sim, sim_method), b_sent, l_sent,
+                       s_sent, h_sent])
+    return total, detail, parts
+
+
+def score_run_candidates(cands):
+    """Score every candidate of one run: a list of (total, detail,
+    parts) aligned with cands, each a dict with 'features', 'target'
+    and 'topic'. Uniqueness compares each article with the OTHER
+    candidates of the same run - embeddings when the embedder
+    answers, word containment for any pair it cannot embed."""
+    texts = [c["features"]["main_text"] for c in cands]
+    vecs = [_minilm_embed(t) if t else None for t in texts]
+    word_sets = [set(norm_words(t).split()) for t in texts]
+    out = []
+    for i, cand in enumerate(cands):
+        best, method = None, None
+        for j in range(len(cands)):
+            if i == j:
+                continue
+            if vecs[i] is not None and vecs[j] is not None:
+                s, m = _embed_cosine(vecs[i], vecs[j]), "cosine"
+            else:
+                a, b = word_sets[i], word_sets[j]
+                if not a or not b:
+                    continue
+                s, m = len(a & b) / min(len(a), len(b)), "overlap"
+            if best is None or s > best:
+                best, method = s, m
+        if best is None and len(cands) > 1:
+            # Other articles were read but no pair could be measured
+            # (empty texts): nothing shared that could be measured.
+            best, method = 0.0, "cosine"
+        out.append(score_article(cand["features"], cand["target"],
+                                 cand["topic"], best, method))
+    return out
+
+
+def _score_cell_value(value):
+    """The sheet's current Score cell as a whole number, or None when
+    it holds no usable number (blank, text)."""
+    try:
+        n = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return int(n) if n == int(n) else None
+
+
+# --------------------------------------------------------------------------
 # Sheet helpers
 # --------------------------------------------------------------------------
 def clean_header(value):
@@ -1830,6 +3012,21 @@ def find_metric_cols(header):
         elif ss is None and (name == "ss" or name.startswith("ss") or "spam" in name):
             ss = i
     return da, ss
+
+
+def find_score_cols(header):
+    """Indexes of the Score and Score detail columns, as (score_i,
+    detail_i); either may be None. Matched by their exact names:
+    'Score' is a prefix of 'Score detail', so a startswith lookup
+    (find_col) could hand back the detail column for the score."""
+    score = detail = None
+    for i, cell in enumerate(header):
+        name = clean_header(cell).lower()
+        if score is None and name == "score":
+            score = i
+        elif detail is None and name == "score detail":
+            detail = i
+    return score, detail
 
 
 def find_header_row(rows):
@@ -1937,9 +3134,11 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
         cols[key] = i
     cols["type"] = find_col(header, "Type")  # optional; Forum rows check differently
     cols["project"] = find_col(header, "Project")  # optional; names the brand for comment rows
+    cols["keyword"] = find_col(header, "Keyword")  # optional; the visual check tries the anchor text too
     cols["idx_checked"] = find_col(header, "Last index check")  # optional; comment rows set it
     cols["idx_note"] = find_col(header, "Auto index note")  # optional; comment rows set it
     cols["da"], cols["ss"] = find_metric_cols(header)  # optional; DA / SS auto-fill (2026-11-02)
+    cols["score"], cols["score_detail"] = find_score_cols(header)  # optional; content score (2026-11-10)
 
     width = len(header)
     while width and not clean_header(header[width - 1]):
@@ -1975,6 +3174,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
               "metrics_pending_hosts": 0,
               "metrics": {"hosts_attempted": 0, "da_filled": 0, "ss_filled": 0, "failed_hosts": []}}
     metric_rows = []  # (row_number, host) for every row this run actually checks
+    score_candidates = []  # article rows whose content this run read (content score)
     started = time.time()
 
     for r_i in range(hdr_i + 1, len(rows)):
@@ -2023,10 +3223,18 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             m = re.match(r"\s*(\d{4}-\d{2}-\d{2})", prev_note or "")
             if m and "comment was not found" in (prev_note or "").lower():
                 prev_miss_date = parse_date(m.group(1))
+        anchor_text = row[cols["keyword"]] if cols.get("keyword") is not None else ""
         result = checker(url, target_cell, forum=(row_type == "forum"),
                          community=(row_type == "community"),
                          comment_mode=comment_mode, hosts=hosts,
-                         today=today, prev_miss_date=prev_miss_date)
+                         today=today, prev_miss_date=prev_miss_date,
+                         anchor=anchor_text or None)
+        if row_type == "image submission" and not comment_mode:
+            # The backlink on these placements is often burned into
+            # the picture itself: when no clickable link could be
+            # confirmed, the visual check reads the page's main image
+            # before the row is settled (see _image_fallback).
+            result = _image_fallback(result, url, target_cell, anchor_text or None)
         metric_rows.append((r_i + 1, host_of(url)))
         time.sleep(pause)
         kind, note = result["result"], result["note"]
@@ -2106,6 +3314,48 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             meta_bits.append("canonical=%s" % result["canonical"][:80])
         print("row %d | %s | %s | %s%s" % (row_no, kind.upper(), url[:70], note,
                                            (" | " + ", ".join(meta_bits)) if meta_bits else ""))
+
+        if (kind == "live" and not comment_mode and cols.get("score") is not None
+                and row_type in SCORE_ARTICLE_TYPES and target_parts(target_cell)):
+            # Content score candidate: an article-type row whose
+            # article this check actually read (the verdict carries
+            # the copy it was judged from). The score itself is
+            # computed after the loop, when the run's whole article
+            # corpus is known (see SCORE_RUBRIC.md).
+            feats = extract_score_features(
+                html=result.get("html"), reader_text=result.get("reader_text"),
+                base_url=result.get("final_url") or url, target=target_cell)
+            if feats is not None:
+                score_candidates.append({
+                    "row_no": row_no,
+                    "target": target_cell,
+                    "topic": _score_topic(anchor_text, target_cell),
+                    "features": feats,
+                    "current_score": row[cols["score"]],
+                    "current_detail": (row[cols["score_detail"]]
+                                       if cols.get("score_detail") is not None else ""),
+                })
+
+    # Content score: computed once the loop has read every article of
+    # the run (uniqueness compares the articles of the SAME run). A
+    # score identical to the sheet's is not written again. Scoring
+    # must never break the run: any failure leaves the scores as they
+    # are and the checks' own writes proceed.
+    if score_candidates:
+        try:
+            scored = score_run_candidates(score_candidates)
+        except Exception as e:
+            print("Note: content scoring failed (%s); scores left as they are." % e)
+            scored = []
+        for cand, outcome in zip(score_candidates, scored):
+            total, detail = outcome[0], outcome[1]
+            stats["scored"] += 1
+            if _score_cell_value(cand["current_score"]) != total:
+                status_cells.append((cand["row_no"], cols["score"], total))
+            if (cols.get("score_detail") is not None
+                    and cand["current_detail"].strip() != detail):
+                raw_cells.append((cand["row_no"], cols["score_detail"], detail))
+            print("score | row %d | %d | %s" % (cand["row_no"], total, detail))
 
     # Domain metrics: ONE batched fetch, then a write per row - but only
     # for values the source really returned. A failed or limit-reached
