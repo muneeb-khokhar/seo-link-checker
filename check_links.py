@@ -127,6 +127,17 @@ Rules
   404 row is never scored. This makes Score and Score detail the ninth
   and tenth columns this script writes; every other field rule is
   unchanged.
+- Extraction and image tooling (2026-11-10): the score's article text
+  comes from trafilatura when it is installed and extracts a real
+  text (at least 40 words and at least half the DOM container walk's
+  word count) - its copy carries far less site chrome than the walk
+  (bench leak 0.00 / 0.12 against 0.20 / 0.88); otherwise the walk's
+  text is used exactly as before. Separately, the main image an
+  Image Submission row's check obtains is fingerprinted with a
+  perceptual hash (ImageHash) and compared within the run: a row
+  whose picture matches an earlier row's (distance <= 6) prints one
+  image-reuse log line. That signal is log-only - it writes nothing,
+  changes no verdict and keeps no store beyond the run.
 - Indexed links are never re-checked for indexing here (indexing is phase 2).
 - Each run's outcome is also saved to report_data.json for the PDF report
   (see send_report.py).
@@ -2036,6 +2047,72 @@ def _fetch_bytes(url):
     return data
 
 
+# ----------------------------------------------------------------------
+# Image reuse signal (2026-11-10): a perceptual hash (ImageHash) of
+# the main image an Image Submission row's check obtained, compared
+# across the Image Submission rows of the SAME run. Bench basis: the
+# same picture resized, re-encoded or watermarked scores a Hamming
+# distance of 0-2, a genuinely different picture 32 - so <= 6 is the
+# safe same-image line. V1 is LOG-ONLY: the signal prints one line
+# per reusing row and never touches a verdict, a note, a score or
+# any sheet cell; there is no store beyond the run.
+# ----------------------------------------------------------------------
+IMAGE_REUSE_MAX_DISTANCE = 6
+_IMAGE_PHASH_RUN = {}   # row_no -> phash of the image its check obtained
+_IMAGE_ROW_NOW = None   # the row whose check is in flight (run() sets it)
+
+
+def _set_image_row(row_no):
+    global _IMAGE_ROW_NOW
+    _IMAGE_ROW_NOW = row_no
+
+
+def _image_phash(data):
+    """Perceptual hash of an image's raw bytes, or None when the
+    bytes are not a readable image or the library is unavailable -
+    the reuse signal simply stays silent for that row."""
+    if not data:
+        return None
+    try:
+        import io
+
+        import imagehash
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        return imagehash.phash(img)
+    except Exception:
+        return None
+
+
+def _note_image_bytes(data):
+    """Record, against the row whose check is in flight, the main
+    image its visual check obtained. Silent by design: hashing can
+    never disturb a verdict."""
+    if _IMAGE_ROW_NOW is None:
+        return
+    h = _image_phash(data)
+    if h is not None:
+        _IMAGE_PHASH_RUN[_IMAGE_ROW_NOW] = h
+
+
+def _report_image_reuse():
+    """Print one line per Image Submission row whose image matches
+    an earlier row's image of this run (the closest earlier match).
+    Log-only - see the section comment above."""
+    rows = sorted(_IMAGE_PHASH_RUN)
+    for i, row_no in enumerate(rows):
+        best = None
+        for earlier in rows[:i]:
+            d = _IMAGE_PHASH_RUN[row_no] - _IMAGE_PHASH_RUN[earlier]
+            if d <= IMAGE_REUSE_MAX_DISTANCE and (best is None or d < best[1]):
+                best = (earlier, d)
+        if best is not None:
+            print("image-reuse | row %d | same image as row %d | distance %d"
+                  % (row_no, best[0], best[1]))
+
+
 def image_visual_verdict(url, target, anchor=None):
     """Visual check for an Image Submission row: read the page's main
     image (og:image / largest <img> / the backlink URL itself when it
@@ -2054,6 +2131,7 @@ def image_visual_verdict(url, target, anchor=None):
         data = getattr(r, "content", None)
         if data is None:
             data = (r.text or "").encode("utf-8", "ignore")
+        _note_image_bytes(data)
         seen_text = _image_visual_text(data)
         if seen_text and _visual_hit(seen_text, target, anchor):
             return {"result": "live", "note": VISUAL_IMAGE_NOTE}
@@ -2064,6 +2142,7 @@ def image_visual_verdict(url, target, anchor=None):
     data = _fetch_bytes(img_url)
     if data is None:
         return None
+    _note_image_bytes(data)
     seen_text = _image_visual_text(data)
     if seen_text and _visual_hit(seen_text, target, anchor):
         return {"result": "live", "note": VISUAL_IMAGE_NOTE}
@@ -2825,6 +2904,29 @@ def _finish_features(f):
     return f
 
 
+def _trafilatura_text(html):
+    """The page's main text from trafilatura, the boilerplate-
+    stripping extractor adopted for scoring (bench, 2026-11-10: on
+    an article page and on a forum page its extracted text carried
+    far less site chrome than the DOM container walk - leak 0.00 and
+    0.12 against 0.20 and 0.88 - at full recall of the body text).
+    None when trafilatura is not installed, errors, or extracts
+    nothing: the caller then keeps the container walk's text,
+    exactly as before the adoption."""
+    try:
+        import trafilatura
+    except Exception:
+        return None
+    try:
+        text = trafilatura.extract(html or "", include_comments=False,
+                                   include_tables=True)
+    except Exception:
+        return None
+    if not text:
+        return None
+    return " ".join(str(text).split())
+
+
 def _features_from_html(html, base_url, target):
     soup = BeautifulSoup(html or "", "html.parser")
     title = page_meta(html).get("title") or ""
@@ -2858,6 +2960,19 @@ def _features_from_html(html, base_url, target):
         h = host_of(urljoin(base_url, href))
         if h and h != page_host and h != t_host:
             outbound += 1
+    main_text = " ".join(container.get_text(" ").split())
+    traf_text = _trafilatura_text(html)
+    if traf_text is not None:
+        # Adopt trafilatura's text only when it is a real extraction:
+        # at least 40 words (the container rule's own floor for a
+        # main element) and at least half the container text's word
+        # count - a stub of a page must never replace the fuller
+        # copy the walk already holds. Anything less keeps the
+        # container text, so a trafilatura failure or a page it
+        # reads poorly scores exactly as before the adoption.
+        traf_words = len(_score_words(traf_text))
+        if traf_words >= 40 and 2 * traf_words >= len(_score_words(main_text)):
+            main_text = traf_text
     return _finish_features({
         "source": "html",
         "title": title,
@@ -2866,7 +2981,7 @@ def _features_from_html(html, base_url, target):
         "h1_texts": h1_texts,
         "h1_count": len(h1_texts),
         "headings": headings,
-        "main_text": " ".join(container.get_text(" ").split()),
+        "main_text": main_text,
         "target_anchors": anchors,
         "outbound": outbound,
         "images_total": len(images),
@@ -3477,6 +3592,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
               "metrics": {"hosts_attempted": 0, "da_filled": 0, "ss_filled": 0, "failed_hosts": []}}
     metric_rows = []  # (row_number, host) for every row this run actually checks
     score_candidates = []  # article rows whose content this run read (content score)
+    _IMAGE_PHASH_RUN.clear()  # image-reuse observations belong to one run only
     deferred = []  # rows held for the in-run second pass (see below)
     started = time.time()
 
@@ -3644,7 +3760,9 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             # the picture itself: when no clickable link could be
             # confirmed, the visual check reads the page's main image
             # before the row is settled (see _image_fallback).
+            _set_image_row(r_i + 1)
             result = _image_fallback(result, url, target_cell, anchor_text or None)
+            _set_image_row(None)
         metric_rows.append((r_i + 1, host_of(url)))
         time.sleep(pause)
         ctx = {"row_no": r_i + 1, "url": url, "target": target_cell,
@@ -3682,8 +3800,10 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
         for ctx, first in deferred:
             result = checker(ctx["url"], ctx["target"], **ctx["kwargs"])
             if ctx["row_type"] == "image submission" and not ctx["comment_mode"]:
+                _set_image_row(ctx["row_no"])
                 result = _image_fallback(result, ctx["url"], ctx["target"],
                                          ctx["kwargs"]["anchor"])
+                _set_image_row(None)
             settle(ctx, _second_pass_pick(first, result))
 
     # Content score: computed once the loop has read every article of
@@ -3706,6 +3826,11 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                     and cand["current_detail"].strip() != detail):
                 raw_cells.append((cand["row_no"], cols["score_detail"], detail))
             print("score | row %d | %d | %s" % (cand["row_no"], total, detail))
+
+    # Image reuse (log-only, see _report_image_reuse): said once the
+    # loop and the second pass have both settled, so every Image
+    # Submission image this run obtained takes part in the comparison.
+    _report_image_reuse()
 
     # Domain metrics: ONE batched fetch, then a write per row - but only
     # for values the source really returned. A failed or limit-reached
