@@ -127,6 +127,17 @@ Rules
   404 row is never scored. This makes Score and Score detail the ninth
   and tenth columns this script writes; every other field rule is
   unchanged.
+- Extraction and image tooling (2026-11-10): the score's article text
+  comes from trafilatura when it is installed and extracts a real
+  text (at least 40 words and at least half the DOM container walk's
+  word count) - its copy carries far less site chrome than the walk
+  (bench leak 0.00 / 0.12 against 0.20 / 0.88); otherwise the walk's
+  text is used exactly as before. Separately, the main image an
+  Image Submission row's check obtains is fingerprinted with a
+  perceptual hash (ImageHash) and compared within the run: a row
+  whose picture matches an earlier row's (distance <= 6) prints one
+  image-reuse log line. That signal is log-only - it writes nothing,
+  changes no verdict and keeps no store beyond the run.
 - Indexed links are never re-checked for indexing here (indexing is phase 2).
 - Each run's outcome is also saved to report_data.json for the PDF report
   (see send_report.py).
@@ -2036,6 +2047,72 @@ def _fetch_bytes(url):
     return data
 
 
+# ----------------------------------------------------------------------
+# Image reuse signal (2026-11-10): a perceptual hash (ImageHash) of
+# the main image an Image Submission row's check obtained, compared
+# across the Image Submission rows of the SAME run. Bench basis: the
+# same picture resized, re-encoded or watermarked scores a Hamming
+# distance of 0-2, a genuinely different picture 32 - so <= 6 is the
+# safe same-image line. V1 is LOG-ONLY: the signal prints one line
+# per reusing row and never touches a verdict, a note, a score or
+# any sheet cell; there is no store beyond the run.
+# ----------------------------------------------------------------------
+IMAGE_REUSE_MAX_DISTANCE = 6
+_IMAGE_PHASH_RUN = {}   # row_no -> phash of the image its check obtained
+_IMAGE_ROW_NOW = None   # the row whose check is in flight (run() sets it)
+
+
+def _set_image_row(row_no):
+    global _IMAGE_ROW_NOW
+    _IMAGE_ROW_NOW = row_no
+
+
+def _image_phash(data):
+    """Perceptual hash of an image's raw bytes, or None when the
+    bytes are not a readable image or the library is unavailable -
+    the reuse signal simply stays silent for that row."""
+    if not data:
+        return None
+    try:
+        import io
+
+        import imagehash
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        return imagehash.phash(img)
+    except Exception:
+        return None
+
+
+def _note_image_bytes(data):
+    """Record, against the row whose check is in flight, the main
+    image its visual check obtained. Silent by design: hashing can
+    never disturb a verdict."""
+    if _IMAGE_ROW_NOW is None:
+        return
+    h = _image_phash(data)
+    if h is not None:
+        _IMAGE_PHASH_RUN[_IMAGE_ROW_NOW] = h
+
+
+def _report_image_reuse():
+    """Print one line per Image Submission row whose image matches
+    an earlier row's image of this run (the closest earlier match).
+    Log-only - see the section comment above."""
+    rows = sorted(_IMAGE_PHASH_RUN)
+    for i, row_no in enumerate(rows):
+        best = None
+        for earlier in rows[:i]:
+            d = _IMAGE_PHASH_RUN[row_no] - _IMAGE_PHASH_RUN[earlier]
+            if d <= IMAGE_REUSE_MAX_DISTANCE and (best is None or d < best[1]):
+                best = (earlier, d)
+        if best is not None:
+            print("image-reuse | row %d | same image as row %d | distance %d"
+                  % (row_no, best[0], best[1]))
+
+
 def image_visual_verdict(url, target, anchor=None):
     """Visual check for an Image Submission row: read the page's main
     image (og:image / largest <img> / the backlink URL itself when it
@@ -2054,6 +2131,7 @@ def image_visual_verdict(url, target, anchor=None):
         data = getattr(r, "content", None)
         if data is None:
             data = (r.text or "").encode("utf-8", "ignore")
+        _note_image_bytes(data)
         seen_text = _image_visual_text(data)
         if seen_text and _visual_hit(seen_text, target, anchor):
             return {"result": "live", "note": VISUAL_IMAGE_NOTE}
@@ -2064,6 +2142,7 @@ def image_visual_verdict(url, target, anchor=None):
     data = _fetch_bytes(img_url)
     if data is None:
         return None
+    _note_image_bytes(data)
     seen_text = _image_visual_text(data)
     if seen_text and _visual_hit(seen_text, target, anchor):
         return {"result": "live", "note": VISUAL_IMAGE_NOTE}
@@ -2825,6 +2904,29 @@ def _finish_features(f):
     return f
 
 
+def _trafilatura_text(html):
+    """The page's main text from trafilatura, the boilerplate-
+    stripping extractor adopted for scoring (bench, 2026-11-10: on
+    an article page and on a forum page its extracted text carried
+    far less site chrome than the DOM container walk - leak 0.00 and
+    0.12 against 0.20 and 0.88 - at full recall of the body text).
+    None when trafilatura is not installed, errors, or extracts
+    nothing: the caller then keeps the container walk's text,
+    exactly as before the adoption."""
+    try:
+        import trafilatura
+    except Exception:
+        return None
+    try:
+        text = trafilatura.extract(html or "", include_comments=False,
+                                   include_tables=True)
+    except Exception:
+        return None
+    if not text:
+        return None
+    return " ".join(str(text).split())
+
+
 def _features_from_html(html, base_url, target):
     soup = BeautifulSoup(html or "", "html.parser")
     title = page_meta(html).get("title") or ""
@@ -2858,6 +2960,19 @@ def _features_from_html(html, base_url, target):
         h = host_of(urljoin(base_url, href))
         if h and h != page_host and h != t_host:
             outbound += 1
+    main_text = " ".join(container.get_text(" ").split())
+    traf_text = _trafilatura_text(html)
+    if traf_text is not None:
+        # Adopt trafilatura's text only when it is a real extraction:
+        # at least 40 words (the container rule's own floor for a
+        # main element) and at least half the container text's word
+        # count - a stub of a page must never replace the fuller
+        # copy the walk already holds. Anything less keeps the
+        # container text, so a trafilatura failure or a page it
+        # reads poorly scores exactly as before the adoption.
+        traf_words = len(_score_words(traf_text))
+        if traf_words >= 40 and 2 * traf_words >= len(_score_words(main_text)):
+            main_text = traf_text
     return _finish_features({
         "source": "html",
         "title": title,
@@ -2866,7 +2981,7 @@ def _features_from_html(html, base_url, target):
         "h1_texts": h1_texts,
         "h1_count": len(h1_texts),
         "headings": headings,
-        "main_text": " ".join(container.get_text(" ").split()),
+        "main_text": main_text,
         "target_anchors": anchors,
         "outbound": outbound,
         "images_total": len(images),
@@ -3389,6 +3504,13 @@ def pdf_gate_blocks(url):
 
 SECOND_PASS_PAUSE = 120  # seconds between the main pass and the second pass
 SECOND_PASS_CAP = 15     # most rows the second pass re-runs in one run
+FLUSH_EVERY = 25         # settled rows between incremental writes (B3)
+# The one note a row gets when its own check could not be finished inside
+# the run (B3): it settles as a plain retry - no status, no Last checked
+# stamp - so the row simply stays due. The wording carries no manual
+# marker, no confirmation segment and no comment phrase, so no reader on
+# either side can mistake it for any of those.
+CHECK_FAILED_NOTE = "The check could not be finished for this row. It will be tried again tomorrow."
 
 
 def _second_pass_exempt(result):
@@ -3470,6 +3592,8 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             print("Note: could not style the new header cells (%s)." % e)
 
     status_cells, raw_cells = [], []
+    written = {"status": 0, "raw": 0}  # B3: how much of each list is already in the sheet
+    settled_since_flush = 0
     stats = Counter()
     report = {"tab": ws.title, "checked": 0, "live": 0, "gone": 0, "manual": 0, "retry": 0,
               "new_live": [], "new_gone": [], "manual_rows": [],
@@ -3477,8 +3601,26 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
               "metrics": {"hosts_attempted": 0, "da_filled": 0, "ss_filled": 0, "failed_hosts": []}}
     metric_rows = []  # (row_number, host) for every row this run actually checks
     score_candidates = []  # article rows whose content this run read (content score)
+    _IMAGE_PHASH_RUN.clear()  # image-reuse observations belong to one run only
     deferred = []  # rows held for the in-run second pass (see below)
     started = time.time()
+
+    def flush():
+        """B3: write the cells settled so far, every FLUSH_EVERY settled
+        rows, so a failure later in the run cannot lose them. The cell
+        lists themselves stay complete - they are the run's record and
+        this function's return value; only the not-yet-written tail is
+        sent. A dry run writes nothing, ever, and its would-change
+        total still counts every cell."""
+        if dry_run:
+            return
+        if len(status_cells) > written["status"]:
+            write_cells(ws, status_cells[written["status"]:], "USER_ENTERED")  # dropdown values, and dates so they parse as real dates (matching the extension)
+            written["status"] = len(status_cells)
+        if len(raw_cells) > written["raw"]:
+            write_cells(ws, raw_cells[written["raw"]:], "RAW")
+            written["raw"] = len(raw_cells)
+        save_report_phase("phase1", report)
 
     def settle(ctx, result):
         """Record one row's outcome: the status / index / note cells,
@@ -3587,6 +3729,47 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                                        if cols.get("score_detail") is not None else ""),
                 })
 
+    def settle_safely(ctx, result):
+        """settle() under B3 isolation, plus the chunk counter. If
+        recording one row's outcome throws, that row alone is rolled
+        back - every cell and counter this settle touched - and
+        re-settled as a plain retry (no status, no Last checked stamp:
+        the row stays due), and the run goes on. The rollback only ever
+        touches this settle's own appends: a row's cells are never
+        split by a flush, because flushes happen here, between settles.
+        If even the minimal retry record throws, the row is left
+        exactly as the run found it."""
+        nonlocal settled_since_flush
+        snap_stats = Counter(stats)
+        snap_counts = {k: report[k] for k in ("checked", "live", "gone", "manual", "retry")}
+        snap_lists = {k: len(report[k]) for k in ("new_live", "new_gone", "manual_rows")}
+        mark = (len(status_cells), len(raw_cells), len(score_candidates))
+
+        def rollback():
+            del status_cells[mark[0]:]
+            del raw_cells[mark[1]:]
+            del score_candidates[mark[2]:]
+            stats.clear()
+            stats.update(snap_stats)
+            report.update(snap_counts)
+            for k, n in snap_lists.items():
+                del report[k][n:]
+
+        try:
+            settle(ctx, result)
+        except Exception as e:
+            rollback()
+            print("row %d | recording the outcome failed (%s: %s); the row is left due for the next run."
+                  % (ctx["row_no"], type(e).__name__, e))
+            try:
+                settle(ctx, {"result": "retry", "note": CHECK_FAILED_NOTE})
+            except Exception:
+                rollback()
+        settled_since_flush += 1
+        if settled_since_flush >= FLUSH_EVERY:
+            settled_since_flush = 0
+            flush()
+
     for r_i in range(hdr_i + 1, len(rows)):
         if time.time() - started > max_seconds:
             stats["left_for_next_run"] += 1
@@ -3634,17 +3817,31 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             if m and "comment was not found" in (prev_note or "").lower():
                 prev_miss_date = parse_date(m.group(1))
         anchor_text = row[cols["keyword"]] if cols.get("keyword") is not None else ""
-        result = checker(url, target_cell, forum=(row_type == "forum"),
-                         community=(row_type == "community"),
-                         comment_mode=comment_mode, hosts=hosts,
-                         today=today, prev_miss_date=prev_miss_date,
-                         anchor=anchor_text or None)
-        if row_type == "image submission" and not comment_mode:
-            # The backlink on these placements is often burned into
-            # the picture itself: when no clickable link could be
-            # confirmed, the visual check reads the page's main image
-            # before the row is settled (see _image_fallback).
-            result = _image_fallback(result, url, target_cell, anchor_text or None)
+        try:
+            result = checker(url, target_cell, forum=(row_type == "forum"),
+                             community=(row_type == "community"),
+                             comment_mode=comment_mode, hosts=hosts,
+                             today=today, prev_miss_date=prev_miss_date,
+                             anchor=anchor_text or None)
+            if row_type == "image submission" and not comment_mode:
+                # The backlink on these placements is often burned into
+                # the picture itself: when no clickable link could be
+                # confirmed, the visual check reads the page's main image
+                # before the row is settled (see _image_fallback).
+                _set_image_row(r_i + 1)
+                try:
+                    result = _image_fallback(result, url, target_cell, anchor_text or None)
+                finally:
+                    _set_image_row(None)
+        except Exception as e:
+            # B3 isolation: a check that throws (a parser rung, the
+            # visual fallback) loses only its own row. The outcome is a
+            # plain retry - no status, no Last checked stamp - so the
+            # row stays due and flows through the normal path below,
+            # the in-run second pass included.
+            print("row %d | check could not be finished (%s: %s); it will be tried again tomorrow."
+                  % (r_i + 1, type(e).__name__, e))
+            result = {"result": "retry", "note": CHECK_FAILED_NOTE}
         metric_rows.append((r_i + 1, host_of(url)))
         time.sleep(pause)
         ctx = {"row_no": r_i + 1, "url": url, "target": target_cell,
@@ -3667,7 +3864,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             # day-1 miss) are never held - see _second_pass_exempt.
             deferred.append((ctx, result))
             continue
-        settle(ctx, result)
+        settle_safely(ctx, result)
 
     if deferred:
         # The in-run second pass (owner's direction, 2026-11-10:
@@ -3680,11 +3877,23 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
         if second_pass_pause:
             time.sleep(second_pass_pause)
         for ctx, first in deferred:
-            result = checker(ctx["url"], ctx["target"], **ctx["kwargs"])
-            if ctx["row_type"] == "image submission" and not ctx["comment_mode"]:
-                result = _image_fallback(result, ctx["url"], ctx["target"],
-                                         ctx["kwargs"]["anchor"])
-            settle(ctx, _second_pass_pick(first, result))
+            try:
+                result = checker(ctx["url"], ctx["target"], **ctx["kwargs"])
+                if ctx["row_type"] == "image submission" and not ctx["comment_mode"]:
+                    _set_image_row(ctx["row_no"])
+                    try:
+                        result = _image_fallback(result, ctx["url"], ctx["target"],
+                                                 ctx["kwargs"]["anchor"])
+                    finally:
+                        _set_image_row(None)
+            except Exception as e:
+                # B3 isolation, as in the main loop: only this row is
+                # lost, and it settles as the plain retry it already
+                # effectively was.
+                print("row %d | second look could not be finished (%s: %s); it will be tried again tomorrow."
+                      % (ctx["row_no"], type(e).__name__, e))
+                result = {"result": "retry", "note": CHECK_FAILED_NOTE}
+            settle_safely(ctx, _second_pass_pick(first, result))
 
     # Content score: computed once the loop has read every article of
     # the run (uniqueness compares the articles of the SAME run). A
@@ -3706,6 +3915,11 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
                     and cand["current_detail"].strip() != detail):
                 raw_cells.append((cand["row_no"], cols["score_detail"], detail))
             print("score | row %d | %d | %s" % (cand["row_no"], total, detail))
+
+    # Image reuse (log-only, see _report_image_reuse): said once the
+    # loop and the second pass have both settled, so every Image
+    # Submission image this run obtained takes part in the comparison.
+    _report_image_reuse()
 
     # Domain metrics: ONE batched fetch, then a write per row - but only
     # for values the source really returned. A failed or limit-reached
@@ -3791,8 +4005,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
     if dry_run:
         print("DRY RUN: nothing was written. Would change %d status cells." % len(status_cells))
     else:
-        write_cells(ws, status_cells, "USER_ENTERED")  # dropdown values, and dates so they parse as real dates (matching the extension)
-        write_cells(ws, raw_cells, "RAW")
+        flush()  # whatever the chunked flushes have not written yet (scores, metrics, the tail rows)
     print("Summary:", dict(stats))
     save_report_phase("phase1", report)
     return {"stats": dict(stats), "status_cells": status_cells, "raw_cells": raw_cells, "cols": cols,
