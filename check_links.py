@@ -54,11 +54,12 @@ Rules
 - The run is daily, so a row entered today is first checked within
   24 hours; the whole Backlinks tab is covered, not a fixed list.
 - Domain metrics (owner's instruction, 2026-11-02): in the SAME run, every
-  row this phase checks also gets its DA and Spam Score refreshed from a
-  free checker source (see fetch_dapa_metrics) and written into the sheet's
-  existing DA and SS columns as plain numbers. All of the run's hosts are
-  fetched, in batches of 50 (the source's per-request limit) - there is no
-  cap on how many hosts a run attempts. A host the source cannot answer
+  row this phase checks also gets its DA and Spam Score refreshed from
+  free checker sources (see fetch_metrics - a rotation over the sources
+  that reproduce Moz's own numbers, no account, no key) and written into
+  the sheet's existing DA and SS columns as plain numbers. All of the
+  run's hosts are attempted; each source has its own per-run cap and a
+  limited source is left alone for the rest of the run, not hammered. A host the source cannot answer
   for (free limit, error) keeps whatever values the sheet already has - a
   metric cell is only ever written with a real, plausible value (0-100),
   never a guess. A row whose DA or SS cell is still empty is retried on
@@ -1389,6 +1390,148 @@ def fetch_dapa_metrics(hosts, pause=2.0):
     return merged
 
 
+# ---------------------------------------------------------------------------
+# Second metrics source: the Seomator free DA checker's data endpoint
+# (plain HTTP POST of one domain, no account, no key - the same checker
+# the browser extension uses, driven through its JSON endpoint instead
+# of the page). Live-verified from a datacenter network on 2026-11-10
+# against Moz ground truth: producthunt.com 90 / 1 and heyfreaks.com
+# 37 / 3 came back exact. A host this source has no Moz row for is
+# answered with nulls (medium.com) - no value, never a wrong one - and
+# a spamScore of -1 is its "not available" marker, likewise never a
+# value; found=False means the same.
+# ---------------------------------------------------------------------------
+SEOMATOR_API_URL = ("https://seomator-geo-audit.emreelbeyoglu.workers.dev"
+                    "/api/tools/domain-authority")
+SEOMATOR_HEADERS = dict(HEADERS, Origin="https://seomator.com",
+                        Referer="https://seomator.com/free-domain-authority-checker")
+SEOMATOR_RUN_CAP = 200        # attempts per run on this source
+SEOMATOR_MAX_CONSEC_FAIL = 3  # transport failures in a row: source rests
+
+
+def parse_seomator_metrics(payload):
+    """One Seomator endpoint answer -> {"da": int|None, "spam":
+    int|None, "ok": bool}, or None when the payload is not a usable
+    answer at all. Null values, a negative spam marker and found=False
+    all mean 'not available' (ok=False), never numbers."""
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    if not data.get("found"):
+        return {"da": None, "spam": None, "ok": False}
+    da = _metric_value(data.get("domainAuthority"))
+    spam = _metric_value(data.get("spamScore"))
+    return {"da": da, "spam": spam, "ok": da is not None or spam is not None}
+
+
+def _seomator_one(host, timeout=45):
+    """One host against the Seomator endpoint. Returns (entry, failed):
+    entry is the parsed answer (its fields are None when the source has
+    no values for the host); failed is True only for a transport/HTTP
+    failure (including a 429 quota answer), which counts towards the
+    source resting for the rest of the run. Never raises."""
+    try:
+        r = requests.post(SEOMATOR_API_URL, headers=SEOMATOR_HEADERS,
+                          timeout=timeout, json={"domain": host})
+        if r is None or r.status_code != 200:
+            return None, True
+        try:
+            payload = r.json()
+        except Exception:
+            return None, True
+        entry = parse_seomator_metrics(payload)
+        if entry is None:
+            return None, True
+        return entry, False
+    except Exception:
+        return None, True
+
+
+def fetch_seomator_metrics(hosts, pause=0.5, cap=SEOMATOR_RUN_CAP):
+    """DA + Spam Score per host from the Seomator endpoint, in the
+    caller's order. At most `cap` attempts per run; after a 429 or
+    SEOMATOR_MAX_CONSEC_FAIL transport failures in a row the source
+    rests for the rest of the run - a limited source is left alone, not
+    hammered. Hosts the source answered (with or without values) are
+    present in the result; hosts never attempted are absent. Never
+    raises."""
+    out = {}
+    attempts = 0
+    consec_fail = 0
+    for host in hosts:
+        if attempts >= cap or consec_fail >= SEOMATOR_MAX_CONSEC_FAIL:
+            break
+        if attempts and pause:
+            time.sleep(pause)
+        attempts += 1
+        entry, failed = _seomator_one(host)
+        if failed:
+            consec_fail += 1
+            continue
+        consec_fail = 0
+        out[host] = entry
+    return out
+
+
+def fetch_metrics(hosts, pause=2.0):
+    """DA + Spam Score for any number of hosts, rotating over the free
+    Moz-data sources that reproduce Moz's own numbers (every one of
+    them live-verified against Moz ground truth on 2026-11-10 - see
+    the source notes above each fetcher):
+
+      1. Seomator's checker endpoint (per host; DA and SS together);
+      2. dapacheckhub.com (batched; see fetch_dapa_metrics) for the
+         hosts and fields the first source could not fill - its free
+         quota from one network is small, so it serves as the second
+         pass, not the workhorse.
+
+    The first value returned for a field wins: a later source only
+    fills fields that are still empty, and a source's failure or
+    limit-marked rows never erase values. Two sources tested the same
+    day are deliberately NOT in this rotation: bulkdapa.site disagreed
+    with Moz ground truth (heyfreaks.com DA 36 vs Moz 37), and a guest
+    cannot use dapachecker.org's web checker without an account-free
+    captcha token (plain-HTTP replay is answered HTTP 401 'Req Key
+    invalid'; its form requires a Cloudflare Turnstile token minted
+    in a real browser - the extension's channel covers it there).
+    The return shape matches fetch_dapa_metrics. Never raises.
+    """
+    hosts = [h for h in dict.fromkeys(
+        h.strip().lower() for h in hosts if h and h.strip())]
+    if not hosts:
+        return {}
+    merged = {}
+    try:
+        seo = fetch_seomator_metrics(hosts)
+    except Exception:
+        seo = {}
+    for host, entry in (seo or {}).items():
+        if entry:
+            merged[host] = {"da": entry.get("da"), "spam": entry.get("spam"),
+                            "ok": bool(entry.get("ok"))}
+    missing = [h for h in hosts
+               if merged.get(h, {}).get("da") is None
+               or merged.get(h, {}).get("spam") is None]
+    if missing:
+        try:
+            hub = fetch_dapa_metrics(missing, pause=pause)
+        except Exception:
+            hub = {}
+        for host, entry in (hub or {}).items():
+            if not entry:
+                continue
+            cur = merged.setdefault(
+                host, {"da": None, "spam": None, "ok": False})
+            if cur["da"] is None and entry.get("da") is not None:
+                cur["da"] = entry["da"]
+            if cur["spam"] is None and entry.get("spam") is not None:
+                cur["spam"] = entry["spam"]
+            cur["ok"] = cur["da"] is not None or cur["spam"] is not None
+    return merged
+
+
 # --------------------------------------------------------------------------
 # Sheet helpers
 # --------------------------------------------------------------------------
@@ -1746,7 +1889,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
 
         if hosts:
             metrics["hosts_attempted"] = len(hosts)
-            fetcher = metrics_fetcher if metrics_fetcher is not None else fetch_dapa_metrics
+            fetcher = metrics_fetcher if metrics_fetcher is not None else fetch_metrics
             try:
                 found = fetcher(hosts) or {}
             except Exception:
