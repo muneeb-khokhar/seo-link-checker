@@ -9,7 +9,13 @@ Which rows are looked at
 - Backlinks tab only (decided 2026-11-01: the automated checks run on the
   Backlinks tab alone; the other tabs carry no auto-check columns):
   Link status = Live, Index status not Indexed
-- Indexed rows are never checked again. 404 / not-live rows are skipped (phase 1 already set them).
+- Indexed rows leave the rounds. One exception (owner-approved amendment,
+  2026-11-10): the slow verify at the end of run_tab re-searches an Indexed
+  row once its Last index check is 30+ days old (or was never stamped),
+  a few per run. A find refreshes the record; a not-found only plants this
+  script's segment of the shared record - Indexed is dropped solely
+  through the combined-evidence path, never by this script alone.
+  404 / not-live rows are skipped (phase 1 already set them).
 
 How the Index status is decided (fully automatic, from web search evidence)
 Every backlink runs on its own dates (owner's flow, 2026-11-01): the
@@ -79,6 +85,9 @@ NOT_FOUND = "NOT_FOUND"
 ERROR = "ERROR"
 TIMEOUT = 20
 RECHECK_MARKERS = ("will re-check", "will retry")
+FLUSH_EVERY = 25    # settled rows between incremental writes (B3)
+VERIFY_CAP = 5      # Indexed rows re-searched per run by the slow verify (B1)
+VERIFY_DAYS = 30    # an Indexed row is verify-due once its last index check is this old
 
 
 # --------------------------------------------------------------------------
@@ -225,54 +234,26 @@ def title_phrase(title):
     return t[:120] if _phrase_ok(t) else ""
 
 
-def _is_id_like_token(tok):
-    """True when a slug token is an ID, not a word: pure digits, a
-    letter-and-digit hash of 6+ characters ('6ae8677180468',
-    'd1b6c2444021'), or a token with capitals past its first letter —
-    the random mixed case of generated IDs ('KdBw', 'XbLEUSnLL',
-    'L7cxFHN6Y9'). Plain slug words are all lowercase, and a title-case
-    word carries its capital only at the front, so neither is mistaken
-    for an ID."""
-    if not re.fullmatch(r"[A-Za-z0-9]+", tok or ""):
-        return False
-    if re.fullmatch(r"\d+", tok):
-        return True
-    if any(c.isdigit() for c in tok) and len(tok) >= 6:
-        return True
-    return any("A" <= c <= "Z" for c in tok[1:])
-
-
 def slug_phrase(url):
     """Quotable phrase from the URL slug itself — on article/guide URLs
-    the slug carries the title words, often plus a unique id at the
-    end. Trailing ID tokens are stripped first, the remaining words
-    stay whole and in order (never a first-words-plus-last-word
-    splice), and fewer than two remaining words yield '' — a slug that
-    is only an ID ('XbLEUSnLL', 'L7cxFHN6Y9') is no phrase at all."""
+    the slug carries the title words, often plus a unique id."""
     parts = [p for p in urlparse(url or "").path.split("/") if p]
     if not parts:
         return ""
     seg = re.sub(r"\.[a-z0-9]+$", "", parts[-1], flags=re.I)
     seg = re.sub(r"[-_]+", " ", unquote(seg))
     seg = re.sub(r"\s+", " ", seg).strip()
-    if not seg:
+    if not _phrase_ok(seg):
         return ""
     words = seg.split(" ")
-    while words and _is_id_like_token(words[-1]):
-        words.pop()
-    if len(words) < 2:
-        return ""
-    phrase = " ".join(words)
-    if not _phrase_ok(phrase):
-        return ""
-    return phrase[:120]
+    if len(words) > 10:
+        seg = " ".join(words[:9] + [words[-1]])
+    return seg[:120]
 
 
 def anchor_phrase(raw):
     """Quotable phrase from the sheet's Keyword/anchor cell — the third
-    site: phrase. A plain anchor is used exactly as written, however
-    short ('BPO', 'SEO'): it is the owner's own keyword, so no length
-    cutoff drops it. An anchor that is itself a URL or a bare domain (a
+    site: phrase. An anchor that is itself a URL or a bare domain (a
     naked-URL anchor) still yields a phrase, derived from that URL:
     its slug phrase when the URL has one, otherwise its bare host.
     Only a value that cannot be parsed as a URL at all yields ''."""
@@ -282,7 +263,7 @@ def anchor_phrase(raw):
             re.match(r"^[\w-]+(\.[\w-]+)+(/\S*)?$", t):
         url = t if "://" in t else "https://" + t
         return slug_phrase(url) or bare_host(url)
-    return t[:120]
+    return t[:120] if _phrase_ok(t) else ""
 
 
 def _phrase_ok(phrase):
@@ -580,9 +561,8 @@ def search_evidence(url, keyword=""):
     """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises.
     Two ways per engine: the exact URL as the query first; only when
     that does not find the page, site:bare-domain with a quoted phrase
-    (the page title when it can be read, then the sheet's Keyword/anchor,
-    with the URL slug only as a fallback when neither yields a phrase),
-    still matching the exact URL among the results."""
+    (the page title when it can be read, the URL slug, and the sheet's
+    Keyword/anchor), still matching the exact URL among the results."""
     bing = bing_search(url)
     ddg = ddg_search(url)
     if bing == FOUND and ddg == FOUND:
@@ -591,13 +571,12 @@ def search_evidence(url, keyword=""):
     tp = title_phrase(fetch_title(url))
     if tp:
         phrases.append(tp)
+    sp = slug_phrase(url)
+    if sp and sp != tp:
+        phrases.append(sp)
     ap = anchor_phrase(keyword)
     if ap and ap not in phrases:
         phrases.append(ap)
-    if not phrases:
-        sp = slug_phrase(url)
-        if sp:
-            phrases.append(sp)
     if phrases:
         if bing != FOUND:
             bing = _second_way(bing_site_search, url, phrases, bing)
@@ -645,7 +624,8 @@ def browser_dates(note):
 # --------------------------------------------------------------------------
 # Sheet work
 # --------------------------------------------------------------------------
-def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence, explainer=page_explainer):
+def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence, explainer=page_explainer,
+            verify_cap=VERIFY_CAP, verify_days=VERIFY_DAYS):
     rows = ws.get_all_values()
     hdr_i = None
     for i, row in enumerate(rows[:15]):
@@ -686,6 +666,34 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
               "waiting": 0, "conflict": 0, "error_retry": 0,
               "indexed_rows": [], "non_indexed_rows": [], "waiting_rows": []}
     stamp = today.isoformat()
+
+    written = {"ue": 0, "raw": 0}  # B3: how much of ue/raw is already in the sheet
+    settled_since_flush = 0
+
+    def flush():
+        """B3: write the cells settled so far, every FLUSH_EVERY settled
+        rows, so a failure later in the run cannot lose them. The ue/raw
+        lists themselves stay complete - they are the run's record and
+        this function's return value; only the not-yet-written tail is
+        sent. A dry run writes nothing, ever, and its would-change total
+        still counts every cell."""
+        if dry_run:
+            return
+        if len(ue) > written["ue"]:
+            write_cells(ws, ue[written["ue"]:], "USER_ENTERED")  # Index status dropdown values, and the date so it parses as a real date (matching the extension)
+            written["ue"] = len(ue)
+        if len(raw) > written["raw"]:
+            write_cells(ws, raw[written["raw"]:], "RAW")
+            written["raw"] = len(raw)
+        save_report_phase("phase2", {"tabs": {cfg["tab"]: report}})
+
+    def note_settled():
+        """Count one settled row; flush at the chunk boundary."""
+        nonlocal settled_since_flush
+        settled_since_flush += 1
+        if settled_since_flush >= FLUSH_EVERY:
+            settled_since_flush = 0
+            flush()
 
     for r_i in range(hdr_i + 1, len(rows)):
         row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
@@ -728,7 +736,15 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             continue
 
         last = parse_date(row[cols["last"]])
-        daily = any(m in note_now.lower() for m in RECHECK_MARKERS)
+        # A row inside a round is due daily. The script's own waiting
+        # notes say so ("will re-check" / "will retry"); a note carrying
+        # the browser's canonical segment means the extension has done
+        # its check and the round is now waiting on THIS script (B4) -
+        # without this, the extension's Last index check stamps push
+        # the script's turn a full 7 days out and the round idles. A
+        # settled row's note is prose with no canonical segment, so
+        # settled rows keep their 7-day rhythm.
+        daily = any(m in note_now.lower() for m in RECHECK_MARKERS) or bool(browser_segment(note_now))
         if not force and not daily and last and (today - last).days < recheck_days:
             stats["not_due"] += 1
             continue
@@ -756,15 +772,26 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 raw.append((row_no, cols["note"], "%s Index check skipped: the site does not "
                             "allow indexing of this file." % stamp))
                 ue.append((row_no, cols["last"], stamp))
+            note_settled()
             continue
 
         # With a Keyword/anchor on the row it rides along: the real
         # checker turns it into a third site: phrase. Without one the
         # checker is called exactly as before.
-        if keyword:
-            bing, ddg = checker(url, keyword)
-        else:
-            bing, ddg = checker(url)
+        try:
+            if keyword:
+                bing, ddg = checker(url, keyword)
+            else:
+                bing, ddg = checker(url)
+        except Exception as e:
+            # B3 isolation: one row's failure must not lose the whole
+            # run. A thrown check is treated exactly like both sources
+            # answering ERROR below - nothing is decided, an existing
+            # confirmation record is left untouched, the row is
+            # retried on a later run.
+            print("row %d | %s | check could not be finished (%s: %s); treated as no answer"
+                  % (row_no, url[:70], type(e).__name__, e))
+            bing, ddg = ERROR, ERROR
         time.sleep(pause)
         report["checked"] += 1
         found = [s for s in (bing, ddg) if s == FOUND]
@@ -831,12 +858,118 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             # as it was: an engine outage must not break the record.
             action = "ERROR bing=%s ddg=%s, untouched" % (bing, ddg)
         print("row %d | %s | %s" % (row_no, url[:70], action))
+        note_settled()
+
+    # ------------------------------------------------------------------
+    # B1: the Indexed slow verify (owner-approved amendment, 2026-11-10,
+    # to "once Indexed, checks stop"). An Indexed row whose Last index
+    # check is verify_days old - or was never stamped - is re-searched,
+    # oldest first, a few per run: a wrong Indexed must not stay wrong
+    # forever, and a right one costs one search a month. The verify uses
+    # only the existing note wordings and NEVER drops Indexed on its own
+    # evidence: a find refreshes the Indexed note and the clock; a
+    # not-found plants the normal waiting record (this script's segment
+    # of the shared confirmation record), and the row can only be
+    # settled Non-indexed later through the existing combined-evidence
+    # path, when the browser extension's own checks join the record -
+    # exactly the evidence a Pending row needs. The main loop above
+    # still never touches Indexed rows; this branch is the only door.
+    def verify_excluded(row):
+        """The normal queue's type exclusions, for a candidate row."""
+        rt = row[t_col].strip().lower() if t_col is not None else ""
+        if rt in ("social bookmarking", "forum"):
+            return True
+        tgt = row[tgt_col].strip() if tgt_col is not None else ""
+        if rt == "community" and (
+                (tgt and not tgt.lower().startswith(("http://", "https://")))
+                or (cn_col is not None and "comment link found" in row[cn_col].lower())):
+            return True
+        return bool(tgt and not tgt.lower().startswith(("http://", "https://")))
+
+    candidates = []
+    for r_i in range(hdr_i + 1, len(rows)):
+        row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
+        url = row[cols["url"]].strip()
+        if not url.lower().startswith(("http://", "https://")):
+            continue
+        if norm_status(row[cols["status"]]).lower() != cfg["ok"].lower():
+            continue
+        if row[cols["index"]].strip().lower() != "indexed":
+            continue
+        if verify_excluded(row):
+            continue
+        v_last = parse_date(row[cols["last"]])
+        if v_last and (today - v_last).days < verify_days:
+            continue
+        candidates.append((v_last or date.min, r_i))
+    candidates.sort(key=lambda c: (c[0], c[1]))
+
+    verified = 0
+    for _v_last, r_i in candidates:
+        if verified >= verify_cap:
+            break
+        row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
+        row_no = r_i + 1
+        url = row[cols["url"]].strip()
+        if url.lower().split("?")[0].split("#")[0].endswith(".pdf") and pdf_index_blocked(url):
+            # The site's own gate forbids indexing this file, so there
+            # is no search round to verify with. The row keeps its
+            # status and stays a candidate for a later run.
+            stats["verify_skipped_gate"] += 1
+            continue
+        note_now = row[cols["note"]].strip()
+        keyword = row[kw_col].strip() if kw_col is not None else ""
+        try:
+            if keyword:
+                bing, ddg = checker(url, keyword)
+            else:
+                bing, ddg = checker(url)
+        except Exception as e:
+            print("row %d | %s | verify check could not be finished (%s: %s); treated as no answer"
+                  % (row_no, url[:70], type(e).__name__, e))
+            bing, ddg = ERROR, ERROR
+        time.sleep(pause)
+        verified += 1
+        found = [s for s in (bing, ddg) if s == FOUND]
+        missing = [s for s in (bing, ddg) if s == NOT_FOUND]
+        if found and missing:
+            stats["verify_conflict"] += 1
+            raw.append((row_no, cols["note"], "%s Index check: the two searches gave different answers, so nothing was changed — will re-check." % stamp))
+            ue.append((row_no, cols["last"], stamp))
+            action = "VERIFY CONFLICT bing=%s ddg=%s, Indexed kept" % (bing, ddg)
+        elif found:
+            n = len(found)
+            stats["verify_found"] += 1
+            raw.append((row_no, cols["note"], "%s Indexed — the page was found in web search (%s)."
+                        % (stamp, "both searches found it" if n == 2 else "one search found it; the other search could not be checked")))
+            ue.append((row_no, cols["last"], stamp))
+            action = "VERIFY FOUND bing=%s ddg=%s, Indexed confirmed" % (bing, ddg)
+        elif missing:
+            created_raw = row[cols["date"]].strip() if cols.get("date") is not None else ""
+            try:
+                suffix = explainer(url, created_raw)
+            except Exception:
+                suffix = ""
+            bseg = browser_segment(note_now)
+            bseg_txt = (" " + bseg) if bseg else ""
+            stats["verify_not_found"] += 1
+            raw.append((row_no, cols["note"], "%s Not found in web search (Bing, DuckDuckGo) — "
+                        "the Google check in your browser is still to come; will re-check.%s%s"
+                        % (stamp, bseg_txt, suffix)))
+            ue.append((row_no, cols["last"], stamp))
+            action = "VERIFY NOT FOUND bing=%s ddg=%s, Indexed kept - browser confirmation next" % (bing, ddg)
+        else:  # both ERROR - nothing decided, the record is left as it stands
+            stats["verify_error"] += 1
+            if not script_date(note_now) and not browser_segment(note_now):
+                raw.append((row_no, cols["note"], "%s Index check could not be done: the searches gave no answer — will retry." % stamp))
+            action = "VERIFY ERROR bing=%s ddg=%s, untouched" % (bing, ddg)
+        print("row %d | %s | %s" % (row_no, url[:70], action))
+        note_settled()
 
     if dry_run:
         print("DRY RUN: nothing was written. Would change %d Index status cells." % len(ue))
     else:
-        write_cells(ws, ue, "USER_ENTERED")  # Index status dropdown values, and the date so it parses as a real date (matching the extension)
-        write_cells(ws, raw, "RAW")
+        flush()  # whatever the chunked flushes have not written yet
     print("[%s] summary: %s" % (cfg["tab"], dict(stats)))
     return {"stats": dict(stats), "ue": ue, "raw": raw, "cols": cols, "report": report}
 

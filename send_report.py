@@ -13,7 +13,11 @@ checked since the last report (their latest notes carry no browser marker),
 a "Browser extension checks" section lists the rows the extension
 checked in the user's Chrome since the last report (its notes carry the
 "(checked in your browser)" marker), and each section says plainly when its
-checker checked none.
+checker checked none. A "Needs attention" section (in the PDF and in the
+email body) lists the rows that have quietly gone stale - link or index
+checks over 10 days old, Indexed rows past their 30-day verify, and the
+count of rows whose latest note asks for a manual check - so a stuck row
+is visible instead of silent.
 If the sheet cannot be read, the report falls back to the run data only.
 The finished PDF is emailed.
 
@@ -151,9 +155,9 @@ def _clean_header(h):
 def sheet_rows_from_values(values):
     """Parse a Backlinks tab grid into (rows, totals). Pure function.
 
-    Each row: num (the sheet's # value), project, type, url, da, ss,
-    link_status, index_status, last_checked, check_note, last_index_check,
-    index_note. The legacy placeholder text "Check on Google (site:)" in
+    Each row: num (the sheet's # value), date, target, project, type, url,
+    da, ss, link_status, index_status, last_checked, check_note,
+    last_index_check, index_note. The legacy placeholder text "Check on Google (site:)" in
     the index note is an old hyperlink label, not a checker comment, so
     it is treated as no note.
     """
@@ -174,6 +178,13 @@ def sheet_rows_from_values(values):
                 cols["#"] = cleaned.index("#")
             if "da" in cleaned:
                 cols["da"] = cleaned.index("da")
+            # The Target page header carries a suffix in the sheet
+            # ("Target page (your page it points to)"); the attention
+            # section needs the value to recognise comment-text rows.
+            for j, name in enumerate(cleaned):
+                if name == "target page" or name.startswith("target page"):
+                    cols["target"] = j
+                    break
             for j, name in enumerate(cleaned):
                 if name == "ss" or name.startswith("ss") or "spam" in name:
                     cols["ss"] = j
@@ -199,7 +210,7 @@ def sheet_rows_from_values(values):
         if not num.isdigit():
             num = str(hdr_i + 2 + pos)  # the 1-based sheet row number
         rows.append({
-            "num": num,
+            "num": num, "date": cell(row, "date"), "target": cell(row, "target"),
             "project": cell(row, "project"), "type": cell(row, "type"), "url": url,
             "da": cell(row, "da"), "ss": cell(row, "ss"),
             "link_status": cell(row, "link status"), "index_status": cell(row, "index status"),
@@ -387,6 +398,148 @@ def extension_report(rows, run_date):
 
 
 # --------------------------------------------------------------------------
+# Needs attention: rows that have quietly gone stale
+# --------------------------------------------------------------------------
+_MONTHS_SHORT = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+                 "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+ATTENTION_LINK_DAYS = 10    # a live/gone row unchecked longer than this is listed
+ATTENTION_INDEX_DAYS = 10   # a live row un-index-checked longer than this is listed
+ATTENTION_VERIFY_DAYS = 30  # an Indexed row is verify-due past this (pairs with B1)
+
+
+def _cell_date(raw):
+    """A sheet date cell as a date, or None. Accepts the forms the
+    checkers and the sheet produce: 2026-11-01, 01-Nov-2026, and
+    day-first 01/11/2026 (the sheet's own convention - an ambiguous
+    slash date is read day first, a date whose second part cannot be a
+    month is read month first)."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", text)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = re.match(r"^(\d{1,2})[-/ ]([A-Za-z]{3,})[-/ ](\d{4})", text)
+    if m and m.group(2)[:3].lower() in _MONTHS_SHORT:
+        try:
+            return date(int(m.group(3)), _MONTHS_SHORT[m.group(2)[:3].lower()], int(m.group(1)))
+        except ValueError:
+            return None
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", text)
+    if m:
+        a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            if a > 12:
+                return date(y, b, a)   # day first
+            if b > 12:
+                return date(y, a, b)   # month first
+            return date(y, b, a)       # ambiguous: day first, as the sheet writes it
+        except ValueError:
+            return None
+    return None
+
+
+def _stale(raw, today, days):
+    """(is_stale, when_text) for a 'last checked' style cell. A blank
+    cell is stale ("never"); an unparseable one is stale too and shown
+    as written - no checker can prove the row was reached in time."""
+    when = _cell_date(raw)
+    if when is None:
+        text = (raw or "").strip()
+        return True, (text if text else "never")
+    return (today - when).days > days, when.isoformat()
+
+
+def _index_exempt(row):
+    """Whether search index rounds do not apply to this row - the same
+    exclusions the index checker itself uses: Social Bookmarking and
+    Forum rows (their index status follows other evidence), comment
+    rows (the Target cell holds the comment text, or the live check
+    already recorded the comment link), and files the site itself
+    forbids indexing (the gate's own record in the index note)."""
+    rtype = (row.get("type") or "").strip().lower()
+    if rtype in ("social bookmarking", "forum"):
+        return True
+    target = (row.get("target") or "").strip()
+    if target and not target.lower().startswith(("http://", "https://")):
+        return True
+    if "comment link found" in (row.get("check_note") or "").lower():
+        return True
+    if "does not allow indexing" in (row.get("index_note") or "").lower():
+        return True
+    return False
+
+
+def attention_lines(rows, run_date):
+    """The "Needs attention" lines, computed from the parsed sheet rows.
+
+    Pure function. Four things are surfaced, each with a plain line when
+    there is nothing to surface - silence is how a stuck row used to
+    hide: (1) Live or gone rows whose link check is over 10 days old
+    (or missing); (2) Live rows still waiting on indexing whose index
+    check is over 10 days old (or missing), skipping the rows the index
+    checker itself skips; (3) Indexed rows past their 30-day verify
+    (the B1 list); (4) how many rows' latest live-check note currently
+    asks for a manual check.
+    """
+    if isinstance(run_date, str):
+        run_date = date.fromisoformat(run_date)
+    stale_link, stale_index, verify_due = [], [], []
+    manual = 0
+    for r in rows:
+        ls = (r.get("link_status") or "").strip().lower()
+        ix = (r.get("index_status") or "").strip().lower()
+        if ls in ("live", "404"):
+            stale, when = _stale(r.get("last_checked"), run_date, ATTENTION_LINK_DAYS)
+            if stale:
+                stale_link.append((r, when))
+        if ls == "live" and ix != "indexed" and not _index_exempt(r):
+            stale, when = _stale(r.get("last_index_check"), run_date, ATTENTION_INDEX_DAYS)
+            if stale:
+                stale_index.append((r, when))
+        if ix == "indexed":
+            stale, when = _stale(r.get("last_index_check"), run_date, ATTENTION_VERIFY_DAYS)
+            if stale:
+                verify_due.append((r, when))
+        note = r.get("check_note") or ""
+        if "Manual check" in note or "Check by hand" in note:
+            manual += 1
+
+    def _rows_word(n):
+        return "row" if n == 1 else "rows"
+
+    lines = []
+    if stale_link:
+        lines.append("Link checks overdue: %d %s not checked in over %d days."
+                     % (len(stale_link), _rows_word(len(stale_link)), ATTENTION_LINK_DAYS))
+        for r, when in stale_link:
+            lines.append("Row %s — %s (last checked: %s)" % (r.get("num", ""), r.get("url", ""), when))
+    else:
+        lines.append("Link checks are up to date: every live or gone row was checked within the last %d days."
+                     % ATTENTION_LINK_DAYS)
+    if stale_index:
+        lines.append("Index checks overdue: %d live %s not index-checked in over %d days."
+                     % (len(stale_index), _rows_word(len(stale_index)), ATTENTION_INDEX_DAYS))
+        for r, when in stale_index:
+            lines.append("Row %s — %s (last index check: %s)" % (r.get("num", ""), r.get("url", ""), when))
+    else:
+        lines.append("Index checks are up to date: every live row waiting on indexing was checked within the last %d days."
+                     % ATTENTION_INDEX_DAYS)
+    if verify_due:
+        lines.append("Indexed rows due their %d-day verify: %d."
+                     % (ATTENTION_VERIFY_DAYS, len(verify_due)))
+        for r, when in verify_due:
+            lines.append("Row %s — %s (last index check: %s)" % (r.get("num", ""), r.get("url", ""), when))
+    else:
+        lines.append("No indexed row is due its %d-day verify." % ATTENTION_VERIFY_DAYS)
+    lines.append("Rows whose latest live-check note asks for a manual check: %d." % manual)
+    return lines
+
+
+# --------------------------------------------------------------------------
 # PDF
 # --------------------------------------------------------------------------
 def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
@@ -483,6 +636,11 @@ def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
         _section_block("Browser extension checks (in your Chrome)",
                        ext, closing=ext["coverage"])
 
+        story.append(Paragraph("Needs attention", styles["Heading2"]))
+        for line in attention_lines(srows, run_date):
+            story.append(Paragraph(line, styles["Normal"]))
+        story.append(Spacer(1, 6 * mm))
+
     for tab in tabs:
         if not tab["rows"]:
             continue
@@ -517,7 +675,7 @@ def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
 # --------------------------------------------------------------------------
 # Email
 # --------------------------------------------------------------------------
-def send_email(totals, run_date, pdf_path, sheet_totals=None, with_run=True):
+def send_email(totals, run_date, pdf_path, sheet_totals=None, with_run=True, attention=None):
     to = os.environ.get("REPORT_EMAIL_TO", "").strip()
     user = os.environ.get("SMTP_USER", "").strip()
     password = os.environ.get("SMTP_APP_PASSWORD", "").strip()
@@ -534,6 +692,8 @@ def send_email(totals, run_date, pdf_path, sheet_totals=None, with_run=True):
     body = "\n".join(lines)
     if sheet_totals is not None:
         body += "\n\nCurrent status of all backlinks:\n" + "\n".join(sheet_totals_lines(sheet_totals))
+    if attention:
+        body += "\n\nNeeds attention:\n" + "\n".join(attention)
     body += "\n\nThe full report is attached as a PDF.\n"
     msg.set_content(body)
     with open(pdf_path, "rb") as f:
@@ -565,6 +725,7 @@ def main(dry_run=None):
     try:
         send_email(totals, run_date, pdf_path,
                    sheet_totals=sheet[1] if sheet else None,
+                   attention=attention_lines(sheet[0], run_date) if sheet else None,
                    with_run=has_run_data(data))
     except Exception as e:
         print("Report email failed: %s: %s" % (type(e).__name__, e))
