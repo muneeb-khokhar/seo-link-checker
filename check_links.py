@@ -410,6 +410,191 @@ def find_mismatch_link(html, base_url, target):
     return None
 
 
+# --------------------------------------------------------------------------
+# Wrong landings (owner's rule, 2026-11-10): a backlink URL that opens
+# the site's home page, a login page, or a different page entirely is
+# checked once more through a DIFFERENT way of opening it before
+# anything is decided - one suspicious landing never settles a row.
+# --------------------------------------------------------------------------
+_LOGIN_PATHS = ("/login", "/signin", "/sign-in", "/log-in", "/login.php",
+                "/signin.php", "/wp-login.php", "/account/login",
+                "/user/login", "/auth/login")
+_PASSWORD_INPUT = re.compile(r"""<input\b[^>]*type\s*=\s*["']?password""", re.IGNORECASE)
+
+
+def _looks_like_login_page(html):
+    """The landed page is clearly a login form: it asks for a password
+    and its title talks about logging or signing in."""
+    if not html or not _PASSWORD_INPUT.search(html):
+        return False
+    title = (page_meta(html).get("title") or "").lower()
+    return "log in" in title or "login" in title or "sign in" in title
+
+
+def landing_kind(requested_url, final_url, html=None):
+    """How opening a backlink URL landed, compared with the URL itself.
+
+    None when it landed on the requested page - the www. and bare-host
+    forms, http and https, and one trailing slash all fold, the same
+    folds the link matcher uses. 'home' when it landed on the site's
+    home page instead, 'login' when it landed on a login page, and
+    'other' when it landed on any other different page. A target link
+    found on a home or login landing never counts as the backlink:
+    those pages carry sitewide navigation and footer links, not the
+    backlink page."""
+    req = (host_of(requested_url), _url_path(requested_url))
+    fin = (host_of(final_url), _url_path(final_url))
+    if not fin[0] or req == fin:
+        return None
+    if fin[0] == req[0] and fin[1] == "/" and req[1] != "/":
+        return "home"
+    low = fin[1].lower()
+    if any(low == p or low.endswith(p) for p in _LOGIN_PATHS):
+        return "login"
+    if _looks_like_login_page(html):
+        return "login"
+    return "other"
+
+
+def _landing_desc(kind, final_url):
+    if kind == "home":
+        return "the site's home page"
+    if kind == "login":
+        return "a login page"
+    return "a different page (%s)" % (final_url or "").strip()
+
+
+def _redirect_404_note(kind1, final1, kind2, final2):
+    """The note for a row two checks in two different ways could not
+    bring to its backlink page: what was seen, plainly, and that it
+    was checked twice before the 404 was marked."""
+    if kind1 == kind2:
+        return ("The link opens %s instead of the backlink page. It was checked "
+                "twice, in two different ways, and landed there both times, so "
+                "the row is marked 404: the backlink page is not there."
+                % _landing_desc(kind2, final2))
+    return ("The link does not open the backlink page: one check landed on %s, "
+            "the other on %s. It was checked twice, in two different ways, so "
+            "the row is marked 404: the backlink page is not there."
+            % (_landing_desc(kind1, final1), _landing_desc(kind2, final2)))
+
+
+def _judge_page(html, final_url, target, forum=False, community=False, via_browser=False):
+    """The first-pass judgement of one read page, the same ways the
+    ladder judges a page it opened directly: a Forum row needs its
+    link inside a comment, a Community row settles on a comment link
+    or a normal link, and any other row on a normal link. A verdict
+    dict, or None when this page alone settles nothing."""
+    if forum:
+        return forum_verdict_from_html(html, final_url, target, via_browser=via_browser)
+    if community:
+        cv = forum_verdict_from_html(html, final_url, target, via_browser=via_browser)
+        if cv is not None and cv["result"] == "live":
+            return cv
+        return analyse_html(html, final_url, target, via_browser=via_browser)
+    return analyse_html(html, final_url, target, via_browser=via_browser)
+
+
+def _fetch_second_look(url):
+    """The plain-fetch look at a page, in the (status, final_url, html)
+    shape the browser look returns, with the usual retry on the other
+    host form when the site blocks the first form. A look that does
+    not produce a readable web page gives an empty html - it confirms
+    nothing either way. (None, '', '') when the fetch failed outright."""
+    r, _err = fetch(url)
+    if r is None:
+        return None, "", ""
+    if r.status_code in BLOCKED_CODES:
+        alt = alternate_url(url)
+        if alt:
+            r2, _e2 = fetch(alt)
+            if r2 is not None and r2.status_code not in BLOCKED_CODES:
+                r = r2
+    ctype = r.headers.get("Content-Type", "").lower()
+    html = r.text or ""
+    if "html" not in ctype and "xml" not in ctype:
+        html = ""
+    return r.status_code, r.url, html
+
+
+def _moved_verdict(verdict, final_url):
+    """A found-link verdict from a page that has moved: the note says
+    the page now lives at a new address."""
+    moved = dict(verdict)
+    moved["note"] = (verdict["note"] + " The page has moved to a new address: %s."
+                     % (final_url or "").strip())
+    return moved
+
+
+def redirect_gate(url, target, html, final_url, via_browser, forum=False, community=False):
+    """The wrong-landing rule for one opened backlink page.
+
+    Returns:
+      None - the page landed where it should, or the second look
+             could not be completed and the first landing was only a
+             different page (a page whose content the caller's usual
+             ladder may still judge): the caller carries on as usual.
+      a verdict dict - the rule settles the row: a moved-page Live, a
+             404 after two wrong landings, the second look's own real
+             404, or a Manual check when a home / login landing could
+             not be confirmed by a second look either way (the row
+             then stays in the browser extension's queue, and is never
+             judged from the wrong page).
+      ("page", html, final_url, via_browser) - the second look reached
+             the backlink page itself: the caller judges THAT page
+             with its normal analysis. Two looks that disagree never
+             mark a row 404 - the real page's own outcome decides.
+    """
+    kind = landing_kind(url, final_url, html)
+    if kind is None:
+        return None
+    if kind == "other":
+        # A page that moved and still carries the target link is a
+        # normal found link - the note just says the page has moved.
+        first = _judge_page(html, final_url, target, forum=forum,
+                            community=community, via_browser=via_browser)
+        if first is not None and first["result"] == "live":
+            return _moved_verdict(first, final_url)
+    # Second look, through the other way of opening the page.
+    if via_browser:
+        status2, final2, html2 = _fetch_second_look(url)
+        via2 = False
+    else:
+        status2, final2, html2 = fetch_with_browser(url)
+        via2 = True
+    if status2 in (404, 410):
+        if via2:
+            return {"result": "gone",
+                    "note": "The page is gone (%d) (checked in a real browser)." % status2}
+        return {"result": "gone", "note": "The page is gone (%d)." % status2}
+    if (status2 is None or status2 == -1 or status2 in BLOCKED_CODES
+            or status2 == 429 or status2 >= 500
+            or not (200 <= status2 < 300) or not html2):
+        if kind in ("home", "login"):
+            return {
+                "result": "manual",
+                "note": "The link opens %s instead of the backlink page, and a second "
+                        "check in a different way could not be completed. Manual check: "
+                        "it will be retried automatically." % _landing_desc(kind, final_url),
+            }
+        return None
+    kind2 = landing_kind(url, final2, html2)
+    if kind2 is None:
+        return ("page", html2, final2, via2)
+    if kind2 == "other":
+        second = _judge_page(html2, final2, target, forum=forum,
+                             community=community, via_browser=via2)
+        if second is not None and second["result"] == "live":
+            return _moved_verdict(second, final2)
+        if second is not None and second["result"] == "gone":
+            # The page it lands on is the site's own error page.
+            return second
+    # The second look landed wrong as well: the home page, a login
+    # page, or a different page that does not carry the target link.
+    return {"result": "gone",
+            "note": _redirect_404_note(kind, final_url, kind2, final2)}
+
+
 def _proxy_config():
     """Proxy settings from the standard environment variables, in the shape
     Playwright wants - or None for a direct connection. (The plain requests
@@ -819,42 +1004,52 @@ def forum_verdict_from_html(html, final_url, target, via_browser=False):
     return None
 
 
-def _seen_no_link_verdict(html, final_url, target):
-    """The browser rendered the page and read it, but no link to the
+def _seen_no_link_verdict(html, final_url, target, via_browser=True):
+    """The page was rendered (or fetched) and read, but no link to the
     target page is on it: a 'seen_no_link' verdict. That is not a final
     answer - check_link remembers it, lets the reader service have its
     say first (its text copy can catch a link a render missed), and
-    settles the row from this only when the reader has nothing. The
-    note mirrors the seen-no-link notes of check_link's final block,
-    with the browser named as the way the page was read; it does not
-    claim the page was checked in every way."""
+    settles the row from this only when the reader has nothing. With
+    via_browser the note names the browser as the way the page was
+    read; without it the page was read by the plain fetch and the note
+    mirrors check_link's own seen-no-link notes, which name no
+    browser. Neither claims more checking than happened."""
     meta = page_meta(html)
     mismatch = find_mismatch_link(html, final_url, target)
     extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
     t_host = target_host(target)
     if t_host and t_host in (html or "").lower():
+        how = " (checked in a real browser)" if via_browser else ""
         return dict({
             "result": "seen_no_link",
             "note": "Page opens and mentions your domain, but there is no clickable link "
-                    "to %s on it (checked in a real browser). The link needs to be added "
+                    "to %s on it%s. The link needs to be added "
                     "to the page for this backlink to count.%s It will be retried "
-                    "automatically." % (target, extra),
+                    "automatically." % (target, how, extra),
         }, **meta)
+    how = "(checked in a real browser)" if via_browser else "(checked in every way)"
     return dict({
         "result": "seen_no_link",
-        "note": "Page opens, but no link to %s was found on it (checked in a real "
-                "browser). If the post was published, its link is missing and needs "
+        "note": "Page opens, but no link to %s was found on it %s. If the post was published, its link is missing and needs "
                 "to be added to the post.%s It will be retried automatically."
-                % (target, extra),
+                % (target, how, extra),
     }, **meta)
 
 
-def browser_verdict(url, target, forum=False, community=False):
+def browser_verdict(url, target, forum=False, community=False, redirect_rule=True):
     """Verdict from a real-browser visit, or None when the browser could not
     produce a trustworthy answer either (blocked, challenge, error). A page
     that rendered and was read but carries no target link returns a
     'seen_no_link' verdict instead of None, so the caller can tell
-    'seen, no link' apart from 'never seen'."""
+    'seen, no link' apart from 'never seen'.
+
+    With redirect_rule (the default) a visit that lands on the site's
+    home page, a login page, or a different page goes through the
+    wrong-landing rule before the landed page is judged at all: the
+    rule's second look is the plain fetch. Callers that already hold a
+    read copy of the real page (or a comment-text row, whose own flow
+    decides) pass redirect_rule=False - a conflicting look never
+    overrules the page already read."""
     status, final, html = fetch_with_browser(url)
     if status is None or status == -1:
         return None
@@ -862,6 +1057,35 @@ def browser_verdict(url, target, forum=False, community=False):
         return {"result": "gone", "note": "The page is gone (%d) (checked in a real browser)." % status}
     if status in BLOCKED_CODES or status == 429 or status >= 500 or not (200 <= status < 300):
         return None
+    if redirect_rule:
+        gate = redirect_gate(url, target, html, final, True, forum=forum, community=community)
+        if isinstance(gate, dict):
+            return gate
+        if gate is not None:
+            # The browser landed on the wrong page, but the rule's
+            # second look - the plain fetch - reached the backlink
+            # page itself: judge the fetched page the usual
+            # non-browser way.
+            _tag, f_html, f_final, _f_via = gate
+            if forum:
+                verdict = forum_verdict_from_html(f_html, f_final, target)
+                if verdict is not None:
+                    return verdict
+                mismatch = find_mismatch_link(f_html, f_final, target)
+                extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
+                return {
+                    "result": "manual",
+                    "note": "Page opens, but your comment link was not found.%s Manual check: "
+                            "it will be retried automatically." % extra,
+                }
+            if community:
+                verdict = forum_verdict_from_html(f_html, f_final, target)
+                if verdict is not None and verdict["result"] == "live":
+                    return verdict
+            verdict = analyse_html(f_html, f_final, target)
+            if verdict is not None:
+                return verdict
+            return _seen_no_link_verdict(f_html, f_final, target, via_browser=False)
     if forum:
         verdict = forum_verdict_from_html(html, final, target, via_browser=True)
         if verdict is not None:
@@ -1113,7 +1337,8 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
         return {"result": "gone", "note": "The page is gone (%d)." % code}
     if code in BLOCKED_CODES:
         seen_no_link = None
-        verdict = browser_verdict(url, target, forum=forum, community=community)
+        verdict = browser_verdict(url, target, forum=forum, community=community,
+                                  redirect_rule=not comment_mode)
         if verdict is not None and verdict["result"] == "seen_no_link":
             # The browser did read the page: it is live, it just has no
             # target link on it. Remember that and let the reader have
@@ -1152,6 +1377,50 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                 return verdict
         return {"result": "manual", "note": "The link does not open a normal web page (for example, it opens a PDF file). Check by hand."}
 
+    if not comment_mode:
+        # Wrong-landing rule (owner, 2026-11-10): if this fetch landed
+        # on the site's home page, a login page, or a different page,
+        # the rule looks once more in a real browser before anything
+        # is decided from the page it landed on. Comment-text rows
+        # keep their own flow above and are never shortcut by this.
+        gate = redirect_gate(url, target, r.text, r.url, False,
+                             forum=forum, community=community)
+        if isinstance(gate, dict):
+            return gate
+        if gate is not None:
+            # The fetch landed on the wrong page, but the second look
+            # in a real browser reached the backlink page itself:
+            # judge that page, not the page the fetch landed on.
+            _tag, b_html, b_final, _b_via = gate
+            if forum:
+                verdict = forum_verdict_from_html(b_html, b_final, target, via_browser=True)
+                if verdict is not None:
+                    if verdict["result"] == "live":
+                        verdict["comment"] = True
+                    return verdict
+                mismatch = find_mismatch_link(b_html, b_final, target)
+                extra = (" " + mismatch_sentence(mismatch, target)) if mismatch else ""
+                return {
+                    "result": "manual",
+                    "note": "Page is live, but your comment link was not found.%s Manual check: "
+                            "it will be retried automatically." % extra,
+                }
+            if community:
+                cv = forum_verdict_from_html(b_html, b_final, target, via_browser=True)
+                if cv is not None and cv["result"] == "live":
+                    cv["comment"] = True
+                    return cv
+            verdict = analyse_html(b_html, b_final, target, via_browser=True)
+            if verdict is not None:
+                return verdict
+            verdict = reader_verdict(url, target, forum=forum)
+            if verdict is not None:
+                for k, v in page_meta(b_html).items():
+                    verdict.setdefault(k, v)
+                return verdict
+            seen = _seen_no_link_verdict(b_html, b_final, target)
+            return {"result": "live", "note": seen["note"]}
+
     if forum:
         verdict = forum_verdict_from_html(r.text, r.url, target)
         if verdict is not None:
@@ -1160,7 +1429,8 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
             return verdict
         # No target link in the static HTML at all - the comments may be
         # rendered by JavaScript, so the ladder continues as usual.
-        verdict = browser_verdict(url, target, forum=True)
+        verdict = browser_verdict(url, target, forum=True,
+                                  redirect_rule=not comment_mode)
         if verdict is None:
             verdict = reader_verdict(url, target, forum=True)
         if verdict is not None:
@@ -1192,7 +1462,8 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     # The plain HTML has no confirmable link - the page may be built by
     # JavaScript, so give a real browser one try, then the reader service,
     # before settling the row from the page that was read.
-    verdict = browser_verdict(url, target, community=community)
+    verdict = browser_verdict(url, target, community=community,
+                              redirect_rule=not comment_mode)
     if verdict is not None and verdict["result"] == "seen_no_link":
         # The page itself was fetched and read above, so a browser
         # 'seen, no link' adds nothing here: the reader runs next, and
