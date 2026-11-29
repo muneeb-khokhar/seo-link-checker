@@ -3,7 +3,7 @@
 SEO Link Checker, phase 1: live / 404.
 
 Reads the "Backlinks" tab of the SEO Report Workbook, checks every link that is
-due (never checked, or last checked 7 or more days ago) and writes the result back.
+due (never checked, or last checked 3 or more days ago) and writes the result back.
 
 Rules
 - Page opens (HTTP 2xx) AND has a clickable link to the target page -> Link status = Live
@@ -61,7 +61,9 @@ Rules
   several candidates.
 - Rows whose last verdict was unconfirmed (the Auto check note says
   "Manual check" or "Check by hand") are due again on EVERY run until they
-  get a confirmed verdict (Live or 404). Confirmed rows keep the 7-day rule.
+  get a confirmed verdict (Live or 404). Confirmed rows keep the 3-day rule
+  (owner, 2026-11-29: shortened from 7 days, and it covers the whole sheet -
+  every confirmed row comes due again 3 days after its last check).
 - Anything else (timeout, a PDF that could not be read ...)          -> status is NOT changed,
                                                                         a note is written in "Auto check note"
 - Rows with status Pitched or Rejected, or without a URL, are skipped.
@@ -142,7 +144,7 @@ Rules
 - Each run's outcome is also saved to report_data.json for the PDF report
   (see send_report.py).
 
-Run:  python check_links.py            (normal, respects the 7-day rule)
+Run:  python check_links.py            (normal, respects the 3-day rule)
       python check_links.py --force    (check every link now)
       python check_links.py --dry-run  (show what would change, write nothing)
       FORCE=true / DRY_RUN=true environment variables do the same as the flags
@@ -3540,7 +3542,7 @@ def _second_pass_pick(first, second):
     return first
 
 
-def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300, checker=check_link, pause=1.5,
+def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300, checker=check_link, pause=1.5,
         metrics_fetcher=None, index_gate=None,
         second_pass_pause=SECOND_PASS_PAUSE, second_pass_cap=SECOND_PASS_CAP):
     gate = index_gate if index_gate is not None else pdf_gate_blocks
@@ -3942,8 +3944,11 @@ def run(ws, today, force=False, dry_run=False, recheck_days=7, max_seconds=3300,
             u = rw[cols["url"]].strip()
             if not u.lower().startswith(("http://", "https://")):
                 continue
-            if norm_status(rw[cols["status"]]).lower() in ("pitched", "rejected"):
+            if norm_status(rw[cols["status"]]).lower() in ("rejected",):
                 continue
+            # Pitched rows ARE included here (owner, 2026-11-29): their
+            # DA/SS must show in the sheet even though their live and
+            # index checks stay off - those remain the owner's buttons.
             da_empty = (cols["da"] is not None
                         and not str(rw[cols["da"]]).strip())
             ss_empty = (cols["ss"] is not None
@@ -4025,7 +4030,7 @@ def open_worksheet():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--force", action="store_true", help="check every link now, ignore the 7-day rule")
+    ap.add_argument("--force", action="store_true", help="check every link now, ignore the 3-day rule")
     ap.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
     ap.add_argument("--no-index", action="store_true",
                     help="skip phase 2 (indexing runs on its own schedule, 13:00 PKT)")
