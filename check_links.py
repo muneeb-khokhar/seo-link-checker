@@ -3464,6 +3464,7 @@ def write_cells(ws, cells, mode):
 # Report data (read by send_report.py at the end of the run)
 # --------------------------------------------------------------------------
 REPORT_FILE = os.environ.get("REPORT_DATA", "report_data.json")
+METRICS_STATS_FILE = os.environ.get("METRICS_STATS", "metrics_stats.json")
 
 
 def save_report_phase(key, payload):
@@ -3513,6 +3514,19 @@ FLUSH_EVERY = 25         # settled rows between incremental writes (B3)
 # marker, no confirmation segment and no comment phrase, so no reader on
 # either side can mistake it for any of those.
 CHECK_FAILED_NOTE = "The check could not be finished for this row. It will be tried again tomorrow."
+# B7 write-time revalidation (owner-approved 2026-11-30): a status may
+# only be written when this check's own note is real evidence for it.
+# The phrases below mark a note whose check never saw the page at all
+# (the site blocked the check; nothing could be confirmed). A live or
+# gone verdict carrying such a note is an internal mismatch and is
+# settled as note-only instead, so the sheet can never show a status
+# its own note contradicts. And when a note-only outcome lands on a
+# row that already carries a status, the note must say plainly that
+# this check did not confirm that status (STATUS_UNCONFIRMED_SENTENCE)
+# - the same sentence the browser extension writes, word for word.
+UNSEEN_NOTE_MARKERS = ("blocked the automatic check",
+                       "could not be confirmed in any way")
+STATUS_UNCONFIRMED_SENTENCE = "The status shown was not confirmed by this check."
 
 
 def _second_pass_exempt(result):
@@ -3634,6 +3648,17 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
         row_type, comment_mode = ctx["row_type"], ctx["comment_mode"]
         target_cell, anchor_text = ctx["target"], ctx["anchor"]
         kind, note = result["result"], result["note"]
+        # B7 (see UNSEEN_NOTE_MARKERS): revalidate before anything is
+        # recorded, so the stats, the report and the sheet all see the
+        # downgraded outcome, never the mismatched one.
+        if kind in ("live", "gone") and any(m in note for m in UNSEEN_NOTE_MARKERS):
+            print("B7 | row %d | blocked a %s write: the note says the page "
+                  "could not be seen" % (row_no, kind))
+            kind = "manual"
+            stats["revalidated"] += 1
+        if kind == "manual" and status_now in ("Live", "404") \
+                and STATUS_UNCONFIRMED_SENTENCE not in note:
+            note = note + " " + STATUS_UNCONFIRMED_SENTENCE
         stats[kind] += 1
         if kind in report:
             report["checked"] += 1
@@ -4012,6 +4037,23 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
     else:
         flush()  # whatever the chunked flushes have not written yet (scores, metrics, the tail rows)
     print("Summary:", dict(stats))
+    if not dry_run:
+        # Metrics visibility (owner-approved 2026-11-30): leave the
+        # day's DA/SS outcome in a small file of its own. The evening
+        # report runs as its own job with no run data; the workflow
+        # carries this file across from the check run, so a day on
+        # which both sources stayed silent still shows up in the
+        # report instead of passing unnoticed.
+        try:
+            with open(METRICS_STATS_FILE, "w") as f:
+                json.dump({"date": today.isoformat(),
+                           "hosts_attempted": metrics["hosts_attempted"],
+                           "da_filled": metrics["da_filled"],
+                           "ss_filled": metrics["ss_filled"],
+                           "failed_hosts": len(metrics["failed_hosts"]),
+                           "metrics_pending_hosts": report["metrics_pending_hosts"]}, f)
+        except Exception:
+            pass
     save_report_phase("phase1", report)
     return {"stats": dict(stats), "status_cells": status_cells, "raw_cells": raw_cells, "cols": cols,
             "metrics": metrics}

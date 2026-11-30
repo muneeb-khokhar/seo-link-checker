@@ -53,6 +53,7 @@ from email.message import EmailMessage
 
 DATA_FILE = os.environ.get("REPORT_DATA", "report_data.json")
 PDF_FILE = os.environ.get("REPORT_PDF", "report.pdf")
+METRICS_STATS_FILE = os.environ.get("METRICS_STATS", "metrics_stats.json")
 
 
 # --------------------------------------------------------------------------
@@ -142,6 +143,43 @@ def summary_lines(totals, run_date):
                 int(metrics.get("ss_filled", 0) or 0),
                 len(metrics.get("failed_hosts") or [])))
     return lines
+
+
+def load_metrics_stats(run_date):
+    """The check run's DA/SS outcome, left behind in a small file and
+    carried to this report by the workflow (the evening report runs as
+    its own job and has no run data of its own). Returns the stats
+    dict when the file is there and fresh (dated the report's day or
+    the day before), else None."""
+    try:
+        with open(METRICS_STATS_FILE) as f:
+            stats = json.load(f)
+        day = date.fromisoformat(str(stats.get("date", "")))
+        today = date.fromisoformat(run_date)
+        if not (0 <= (today - day).days <= 1):
+            return None
+        return stats
+    except Exception:
+        return None
+
+
+def metrics_stats_line(run_date):
+    """The one DA/SS line the evening report always carries
+    (owner-approved 2026-11-30): the check run's numbers when they
+    reached this report, and a plain statement when they did not -
+    so a day on which both sources stayed silent can no longer pass
+    unnoticed."""
+    stats = load_metrics_stats(run_date)
+    if stats is None:
+        return ("Domain metrics: no data from today's check run, so today's "
+                "DA/SS fills cannot be confirmed from this report.")
+    return ("Domain metrics (today's check run): DA updated for %d links, "
+            "SS updated for %d links (%d hosts tried, %d hosts failed, "
+            "values kept)." % (
+                int(stats.get("da_filled", 0) or 0),
+                int(stats.get("ss_filled", 0) or 0),
+                int(stats.get("hosts_attempted", 0) or 0),
+                int(stats.get("failed_hosts", 0) or 0)))
 
 
 # --------------------------------------------------------------------------
@@ -573,6 +611,12 @@ def build_pdf(data, totals, run_date, path=PDF_FILE, sheet=None):
         story.append(Paragraph("All backlinks - current status", styles["Heading2"]))
         for line in sheet_totals_lines(stotals):
             story.append(Paragraph(line, styles["Normal"]))
+        if not has_run_data(data):
+            # No check run stands behind this report (the evening
+            # report): the day's DA/SS outcome still gets its line,
+            # from the stats file the check run left behind - or a
+            # plain statement that there is no such data.
+            story.append(Paragraph(metrics_stats_line(run_date), styles["Normal"]))
         story.append(Spacer(1, 3 * mm))
         rows = [[Paragraph("<b>Page</b>", small), Paragraph("<b>Project</b>", small),
                  Paragraph("<b>Type</b>", small), Paragraph("<b>Link</b>", small),
@@ -692,6 +736,8 @@ def send_email(totals, run_date, pdf_path, sheet_totals=None, with_run=True, att
     body = "\n".join(lines)
     if sheet_totals is not None:
         body += "\n\nCurrent status of all backlinks:\n" + "\n".join(sheet_totals_lines(sheet_totals))
+        if not with_run:
+            body += "\n" + metrics_stats_line(run_date)
     if attention:
         body += "\n\nNeeds attention:\n" + "\n".join(attention)
     body += "\n\nThe full report is attached as a PDF.\n"
