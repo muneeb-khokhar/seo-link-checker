@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Check every link now (ignore the 7-day rule)"
+        description: "Check every link now (ignore the 3-day rule)"
         type: boolean
         default: false
       dry_run:
@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: link-checker
@@ -62,6 +63,30 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           LINK_CHECK_NO_EMAIL: "1"
         run: python check_links.py
+
+      - name: Save the day's metrics stats for the report run
+        if: ${{ github.event.schedule != '0 15 * * *' && !inputs.report_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: metrics-stats
+          path: metrics_stats.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+      - name: Fetch the day's metrics stats from the check run
+        if: ${{ github.event.schedule == '0 15 * * *' || inputs.report_only }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=metrics-stats&per_page=1" --jq '.artifacts[0].id // empty')
+          if [ -n "$id" ]; then
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > metrics-stats.zip
+            unzip -o metrics-stats.zip
+            ls -la metrics_stats.json || true
+          else
+            echo "No metrics-stats artifact found; the report will say so."
+          fi
 
       - name: Build and email the combined report
         if: ${{ github.event.schedule == '0 15 * * *' || inputs.report_only }}
