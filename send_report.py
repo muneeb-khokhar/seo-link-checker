@@ -235,6 +235,25 @@ def sheet_rows_from_values(values):
         i = cols.get(name)
         return (row[i].strip() if i is not None and i < len(row) and row[i] else "")
 
+    # The row number the owner reads is the sheet's own "#" column.
+    # Those cells are formulas over the Date column, so a row whose
+    # Date is still blank reads back empty - and the fallback must
+    # stay in the SAME numbering (an earlier version fell back to the
+    # raw sheet row, so one list mixed both systems and a "Row 213"
+    # could sit next to a "Row 210" for neighbouring rows). The
+    # sheet-row-to-# offset is calibrated from the rows whose # did
+    # come back; only if no row carries one does the sheet row stand.
+    num_offset = None
+    if "#" in cols:
+        from collections import Counter
+        _offs = Counter()
+        for _pos, _row in enumerate(values[hdr_i + 1:]):
+            _v = cell(_row, "#")
+            if _v.isdigit():
+                _offs[(hdr_i + 2 + _pos) - int(_v)] += 1
+        if _offs:
+            num_offset = _offs.most_common(1)[0][0]
+
     rows, totals = [], {"total": 0, "live": 0, "gone": 0, "pitched": 0,
                         "rejected": 0, "indexed": 0, "non_indexed": 0, "pending": 0}
     for pos, row in enumerate(values[hdr_i + 1:]):
@@ -246,7 +265,8 @@ def sheet_rows_from_values(values):
             idx_note = ""
         num = cell(row, "#")
         if not num.isdigit():
-            num = str(hdr_i + 2 + pos)  # the 1-based sheet row number
+            _sheet_row = hdr_i + 2 + pos  # the 1-based sheet row number
+            num = str(_sheet_row - num_offset) if num_offset is not None else str(_sheet_row)
         rows.append({
             "num": num, "date": cell(row, "date"), "target": cell(row, "target"),
             "project": cell(row, "project"), "type": cell(row, "type"), "url": url,
@@ -535,9 +555,18 @@ def attention_lines(rows, run_date):
             if stale:
                 stale_link.append((r, when))
         if ls == "live" and ix != "indexed" and not _index_exempt(r):
-            stale, when = _stale(r.get("last_index_check"), run_date, ATTENTION_INDEX_DAYS)
-            if stale:
-                stale_index.append((r, when))
+            added = _cell_date(r.get("date"))
+            if added is not None and (run_date - added).days < 7:
+                # The row's first index round starts 7 days after its
+                # Date (the checker's own gate); a younger row with no
+                # index check yet is not overdue, it is not yet due.
+                # (Before this gate the section flagged every brand-new
+                # row - 17 of them on 2026-12-09, none actually due.)
+                pass
+            else:
+                stale, when = _stale(r.get("last_index_check"), run_date, ATTENTION_INDEX_DAYS)
+                if stale:
+                    stale_index.append((r, when))
         if ix == "indexed":
             stale, when = _stale(r.get("last_index_check"), run_date, ATTENTION_VERIFY_DAYS)
             if stale:

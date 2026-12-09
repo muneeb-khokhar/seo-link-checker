@@ -625,7 +625,7 @@ def browser_dates(note):
 # Sheet work
 # --------------------------------------------------------------------------
 def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.2, checker=search_evidence, explainer=page_explainer,
-            verify_cap=VERIFY_CAP, verify_days=VERIFY_DAYS):
+            verify_cap=VERIFY_CAP, verify_days=VERIFY_DAYS, deadline=None):
     rows = ws.get_all_values()
     hdr_i = None
     for i, row in enumerate(rows[:15]):
@@ -774,6 +774,19 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
                 ue.append((row_no, cols["last"], stamp))
             note_settled()
             continue
+
+        if deadline is not None and time.time() > deadline:
+            # The run's indexing budget is spent. This phase once ran
+            # unbounded until the workflow's 2-hour job cap killed the
+            # whole run (2026-12-09: the check run was cancelled in
+            # this phase, so the day's metrics stats and report data
+            # never reached the report run). Rows not reached keep
+            # their place in the round rhythm and are picked up by
+            # the next run; nothing is decided for them here.
+            stats["budget_stopped"] += 1
+            print("row %d | %s | left for the next run: the indexing time budget is used up"
+                  % (row_no, url[:70]))
+            break
 
         # With a Keyword/anchor on the row it rides along: the real
         # checker turns it into a third site: phrase. Without one the
@@ -974,9 +987,13 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
     return {"stats": dict(stats), "ue": ue, "raw": raw, "cols": cols, "report": report}
 
 
-def run_all(spreadsheet, info, today, force=False, dry_run=False):
+def run_all(spreadsheet, info, today, force=False, dry_run=False, max_seconds=None):
     # `info` (the service account JSON) is accepted only so check_links.py can
     # keep calling this the same way; phase 2 does not use Search Console.
+    # max_seconds bounds the WHOLE phase across all tabs (see the
+    # budget stop in run_tab); None keeps the old unbounded behaviour
+    # for direct callers.
+    deadline = (time.time() + max_seconds) if max_seconds else None
     results = {}
     report_tabs = {}
     for cfg in TABS:
@@ -986,7 +1003,7 @@ def run_all(spreadsheet, info, today, force=False, dry_run=False):
             print("[%s] tab not found, skipped." % cfg["tab"])
             continue
         print("\n[%s]" % cfg["tab"])
-        res = run_tab(ws, cfg, today, force=force, dry_run=dry_run)
+        res = run_tab(ws, cfg, today, force=force, dry_run=dry_run, deadline=deadline)
         results[cfg["tab"]] = res
         if res is not None:
             report_tabs[cfg["tab"]] = res["report"]

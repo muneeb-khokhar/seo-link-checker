@@ -4070,7 +4070,18 @@ def open_worksheet():
     return gc.open_by_key(os.environ["SHEET_ID"]).worksheet(TAB_NAME)
 
 
+# Phase 2 (indexing) gets its own hard time budget, well inside the
+# workflow's 2-hour job cap alongside phase 1's own 55-minute budget:
+# a phase that overruns the cap loses the whole run, as 2026-12-09's
+# cancelled check run proved.
+INDEX_PHASE_MAX_SECONDS = 1500
+
+
 def main():
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--force", action="store_true", help="check every link now, ignore the 3-day rule")
     ap.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
@@ -4092,7 +4103,7 @@ def main():
 
         check_index.run_all(
             ws.spreadsheet, json.loads(os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]), today,
-            force=force, dry_run=dry_run,
+            force=force, dry_run=dry_run, max_seconds=INDEX_PHASE_MAX_SECONDS,
         )
     except Exception as e:  # phase 1 is already saved; make the failure visible (red run)
         print("Phase 2 (indexing) failed: %s: %s" % (type(e).__name__, e))
