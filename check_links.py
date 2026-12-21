@@ -3527,6 +3527,23 @@ CHECK_FAILED_NOTE = "The check could not be finished for this row. It will be tr
 UNSEEN_NOTE_MARKERS = ("blocked the automatic check",
                        "could not be confirmed in any way")
 STATUS_UNCONFIRMED_SENTENCE = "The status shown was not confirmed by this check."
+# B8 (2026-12-21): a reader-copy miss must not re-mark a row the
+# browser extension already confirmed. Sites that wall off datacenter
+# fetches (Medium, Substack, Product Hunt and the blog networks) can
+# only be read here as a plain-text copy, and that copy often carries
+# no target link even when the real page does - so the verdict is
+# page-alive Live with a "Manual check" note. The extension confirms
+# the row in the owner's browser, then the next 3-day recheck here
+# stamped the manual marker straight back on: 99 rows churned that
+# way and the manual queue could never drain. When the row already
+# stands Live on a browser confirmation, the miss is recorded as a
+# plain disclosure - browser token kept, B7 sentence kept, no manual
+# marker - so the row stays settled until the extension's own verify
+# rotation looks again. Rows never browser-confirmed keep the marker
+# and stay in the extension's queue exactly as before.
+READER_MISS_NOTE_PREFIX = ("Manual check: a plain-text copy of the page "
+                           "was read, but your link was not found")
+BROWSER_CONFIRMED_TOKEN = "(checked in your browser)"
 
 
 def _second_pass_exempt(result):
