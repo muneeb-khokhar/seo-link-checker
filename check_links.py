@@ -3556,7 +3556,7 @@ def _second_pass_pick(first, second):
     return first
 
 
-def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300, checker=check_link, pause=1.5,
+def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=5400, checker=check_link, pause=1.5,
         metrics_fetcher=None, index_gate=None,
         second_pass_pause=SECOND_PASS_PAUSE, second_pass_cap=SECOND_PASS_CAP):
     gate = index_gate if index_gate is not None else pdf_gate_blocks
