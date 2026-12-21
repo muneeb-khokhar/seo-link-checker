@@ -3676,6 +3676,19 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=5400,
         if kind == "manual" and status_now in ("Live", "404") \
                 and STATUS_UNCONFIRMED_SENTENCE not in note:
             note = note + " " + STATUS_UNCONFIRMED_SENTENCE
+        if kind == "live" and status_now == "Live" \
+                and note.startswith(READER_MISS_NOTE_PREFIX) \
+                and BROWSER_CONFIRMED_TOKEN in str(ctx["row"][cols["note"]] or ""):
+            kept = ""
+            marker = "The page does link to your site"
+            if marker in note:
+                kept = " " + note[note.index(marker):].replace(
+                    " It will be retried automatically.", "")
+            note = ("Your link was confirmed earlier (checked in your "
+                    "browser). A plain-text copy of the page was read "
+                    "today, but your link was not found in it." + kept +
+                    " " + STATUS_UNCONFIRMED_SENTENCE)
+            stats["browser_kept"] += 1
         stats[kind] += 1
         if kind in report:
             report["checked"] += 1
