@@ -4071,10 +4071,14 @@ def open_worksheet():
 
 
 # Phase 2 (indexing) gets its own hard time budget, well inside the
-# workflow's 2-hour job cap alongside phase 1's own 55-minute budget:
-# a phase that overruns the cap loses the whole run, as 2026-12-09's
-# cancelled check run proved.
-INDEX_PHASE_MAX_SECONDS = 1500
+# workflow's job cap alongside phase 1's own budget: a phase that
+# overruns the cap loses the whole run, as 2026-12-09's cancelled
+# check run proved. The budgets were sized for a private repo's
+# included Actions minutes; the repo went public on 2026-12-16
+# (unlimited minutes, workflow cap raised to 240 minutes), so both
+# phases get room to drain their queues instead of starving them -
+# the 25-minute phase 2 left 38 rows index-overdue by 2026-12-20.
+INDEX_PHASE_MAX_SECONDS = 3600
 
 
 def main():
