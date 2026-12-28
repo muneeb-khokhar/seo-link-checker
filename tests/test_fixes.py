@@ -57,7 +57,8 @@ def test_login_and_private():
     assert cl.landing_kind("https://start.me/p/x", "https://start.me/p/x", h) == "login"
     assert cl.landing_kind("https://x.com/a", "https://x.com/a", page("Sign in to your gym guide", "x")) is None
     for u in ("https://livepositively.com/dashboard/my-articles", "https://www.gurufocus.com/user/me",
-              "https://www.appbrain.com/settings#profile", "https://myaccount.goodfirms.co/users/profile"):
+              "https://www.appbrain.com/settings#profile", "https://myaccount.goodfirms.co/users/profile",
+              "https://www.brownbook.net/my-profile/basic-info"):
         assert cl.is_private_url(u), u
         assert cl.check_link(u, T)["result"] == "manual"
     for u in ("https://ko-fi.com/gymroute", "https://x.com/blog/dashboard-design", "https://myanimelist.net/profile/gymroute"):

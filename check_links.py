@@ -482,7 +482,7 @@ _WALL_TITLE = re.compile(r"just a moment|attention required|access denied|client
 
 # Addresses only the logged-in owner can open. The public never sees a
 # backlink there, whatever the server answers.
-_PRIVATE_PATH = re.compile(r"/(?:dashboard|settings|my-articles|wp-admin)(?:/|$)|/user/me/?$|/account/?$"
+_PRIVATE_PATH = re.compile(r"/(?:dashboard|settings|my-articles|my-profile|wp-admin)(?:/|$)|/user/me/?$|/account/?$"
                            r"|/users/profile/?$|^/submissions/?$", re.IGNORECASE)
 PRIVATE_NOTE = ("This address is a private account page (dashboard or settings) that only its "
                 "owner can open, so it is not a public backlink. Check by hand: replace it in "
