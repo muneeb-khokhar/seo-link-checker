@@ -557,14 +557,38 @@ def page_explainer(url, created_raw=""):
     return out
 
 
+# Pages every working search engine has indexed for years. An engine that
+# cannot find even one of these from this network is not answering
+# honestly (a stripped or bot-only results page), so its "not found" is
+# worth nothing. Seen 2026-12-28 from GitHub's network: Bing answers any
+# exact-URL or site: search with unrelated pages (Amazon, Flipkart, ...) and
+# DuckDuckGo does not answer, so every row looked "not found".
+CANARIES = ("https://en.wikipedia.org/wiki/Backlink",
+            "https://moz.com/learn/seo/domain-authority",
+            "https://developer.mozilla.org/en-US/docs/Web/HTML")
+CANARIES_NEEDED = 2
+_ENGINE_OK = {"bing": True, "ddg": True}
+
+
+def probe_engines(bing=None, ddg=None):
+    """Set and return which engines can be trusted in this run: an engine
+    must find most of the well-known inner pages above."""
+    for name, fn in (("bing", bing or bing_search), ("ddg", ddg or ddg_search)):
+        answers = [fn(u) for u in CANARIES]
+        _ENGINE_OK[name] = answers.count(FOUND) >= CANARIES_NEEDED
+        print("index engines | %s | %s (%s)" % (
+            name, "working" if _ENGINE_OK[name] else "NOT usable from here today", ", ".join(answers)))
+    return dict(_ENGINE_OK)
+
+
 def search_evidence(url, keyword=""):
     """(bing, ddg) - each FOUND / NOT_FOUND / ERROR. Never raises.
     Two ways per engine: the exact URL as the query first; only when
     that does not find the page, site:bare-domain with a quoted phrase
     (the page title when it can be read, the URL slug, and the sheet's
     Keyword/anchor), still matching the exact URL among the results."""
-    bing = bing_search(url)
-    ddg = ddg_search(url)
+    bing = bing_search(url) if _ENGINE_OK["bing"] else ERROR
+    ddg = ddg_search(url) if _ENGINE_OK["ddg"] else ERROR
     if bing == FOUND and ddg == FOUND:
         return bing, ddg
     phrases = []
@@ -578,9 +602,9 @@ def search_evidence(url, keyword=""):
     if ap and ap not in phrases:
         phrases.append(ap)
     if phrases:
-        if bing != FOUND:
+        if bing != FOUND and _ENGINE_OK["bing"]:
             bing = _second_way(bing_site_search, url, phrases, bing)
-        if ddg != FOUND:
+        if ddg != FOUND and _ENGINE_OK["ddg"]:
             ddg = _second_way(ddg_site_search, url, phrases, ddg)
     return bing, ddg
 
@@ -695,7 +719,14 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             settled_since_flush = 0
             flush()
 
-    for r_i in range(hdr_i + 1, len(rows)):
+    # Longest-unchecked first: the time budget used to stop this loop at
+    # the same place every day, so the newest rows never got their turn.
+    def _age_key(i):
+        r = rows[i]
+        last = parse_date(r[cols["last"]]) if cols["last"] < len(r) else None
+        return (last or date.min, i)
+
+    for r_i in sorted(range(hdr_i + 1, len(rows)), key=_age_key):
         row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
         url = row[cols["url"]].strip()
         if not url.lower().startswith(("http://", "https://")):
@@ -996,6 +1027,13 @@ def run_all(spreadsheet, info, today, force=False, dry_run=False, max_seconds=No
     deadline = (time.time() + max_seconds) if max_seconds else None
     results = {}
     report_tabs = {}
+    if not any(probe_engines().values()):
+        print("Index checks skipped: no search engine can be trusted from here today, "
+              "so no row's Index status or note was touched.")
+        save_report_phase("phase2", {"tabs": {}})
+        return results
+    if os.environ.get("ONLY_ROWS", "").strip():
+        return results  # a targeted phase 1 test
     for cfg in TABS:
         try:
             ws = spreadsheet.worksheet(cfg["tab"])
