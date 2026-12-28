@@ -3527,6 +3527,23 @@ CHECK_FAILED_NOTE = "The check could not be finished for this row. It will be tr
 UNSEEN_NOTE_MARKERS = ("blocked the automatic check",
                        "could not be confirmed in any way")
 STATUS_UNCONFIRMED_SENTENCE = "The status shown was not confirmed by this check."
+# B8 (2026-12-21): a reader-copy miss must not re-mark a row the
+# browser extension already confirmed. Sites that wall off datacenter
+# fetches (Medium, Substack, Product Hunt and the blog networks) can
+# only be read here as a plain-text copy, and that copy often carries
+# no target link even when the real page does - so the verdict is
+# page-alive Live with a "Manual check" note. The extension confirms
+# the row in the owner's browser, then the next 3-day recheck here
+# stamped the manual marker straight back on: 99 rows churned that
+# way and the manual queue could never drain. When the row already
+# stands Live on a browser confirmation, the miss is recorded as a
+# plain disclosure - browser token kept, B7 sentence kept, no manual
+# marker - so the row stays settled until the extension's own verify
+# rotation looks again. Rows never browser-confirmed keep the marker
+# and stay in the extension's queue exactly as before.
+READER_MISS_NOTE_PREFIX = ("Manual check: a plain-text copy of the page "
+                           "was read, but your link was not found")
+BROWSER_CONFIRMED_TOKEN = "(checked in your browser)"
 
 
 def _second_pass_exempt(result):
@@ -3556,7 +3573,7 @@ def _second_pass_pick(first, second):
     return first
 
 
-def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300, checker=check_link, pause=1.5,
+def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=5400, checker=check_link, pause=1.5,
         metrics_fetcher=None, index_gate=None,
         second_pass_pause=SECOND_PASS_PAUSE, second_pass_cap=SECOND_PASS_CAP):
     gate = index_gate if index_gate is not None else pdf_gate_blocks
@@ -3659,6 +3676,19 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
         if kind == "manual" and status_now in ("Live", "404") \
                 and STATUS_UNCONFIRMED_SENTENCE not in note:
             note = note + " " + STATUS_UNCONFIRMED_SENTENCE
+        if kind == "live" and status_now == "Live" \
+                and note.startswith(READER_MISS_NOTE_PREFIX) \
+                and BROWSER_CONFIRMED_TOKEN in str(ctx["row"][cols["note"]] or ""):
+            kept = ""
+            marker = "The page does link to your site"
+            if marker in note:
+                kept = " " + note[note.index(marker):].replace(
+                    " It will be retried automatically.", "")
+            note = ("Your link was confirmed earlier (checked in your "
+                    "browser). A plain-text copy of the page was read "
+                    "today, but your link was not found in it." + kept +
+                    " " + STATUS_UNCONFIRMED_SENTENCE)
+            stats["browser_kept"] += 1
         stats[kind] += 1
         if kind in report:
             report["checked"] += 1
@@ -4071,10 +4101,14 @@ def open_worksheet():
 
 
 # Phase 2 (indexing) gets its own hard time budget, well inside the
-# workflow's 2-hour job cap alongside phase 1's own 55-minute budget:
-# a phase that overruns the cap loses the whole run, as 2026-12-09's
-# cancelled check run proved.
-INDEX_PHASE_MAX_SECONDS = 1500
+# workflow's job cap alongside phase 1's own budget: a phase that
+# overruns the cap loses the whole run, as 2026-12-09's cancelled
+# check run proved. The budgets were sized for a private repo's
+# included Actions minutes; the repo went public on 2026-12-16
+# (unlimited minutes, workflow cap raised to 240 minutes), so both
+# phases get room to drain their queues instead of starving them -
+# the 25-minute phase 2 left 38 rows index-overdue by 2026-12-20.
+INDEX_PHASE_MAX_SECONDS = 3600
 
 
 def main():
