@@ -2881,7 +2881,14 @@ def fetch_karma_metrics(domains):
                 page.wait_for_timeout(4000)
                 page.fill("textarea#da-checker-domains", "\n".join(domains))
                 page.get_by_role("button", name=re.compile("check domain authority", re.I)).click(timeout=15000)
-                page.wait_for_selector('td[title="Moz Domain Authority"]', timeout=90000)
+                try:
+                    page.wait_for_selector('td[title="Moz Domain Authority"]', timeout=90000)
+                except Exception:
+                    # Say what the page showed instead, so a refusal is not
+                    # mistaken for a broken reader.
+                    text = " ".join(page.inner_text("body").split())
+                    print("metrics | karma showed no results; the page says: %s" % text[300:900])
+                    return {}
                 page.wait_for_timeout(3000)
                 # Cells are read by their own label, never by position.
                 rows = page.evaluate("""() => [...document.querySelectorAll('table tr')].map(tr => {
