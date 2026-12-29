@@ -149,3 +149,13 @@ def test_links_typed_without_https():
     assert cl.full_url(" hotfrog.com/company/a/b/e ") == "https://hotfrog.com/company/a/b/e"
     for same in ("https://a.com/x", "http://a.com", "to be added", "pending", ""):
         assert cl.full_url(same) == same
+
+
+def test_links_wrapped_by_google_docs_count():
+    w = "https://www.google.com/url?q=https://gymroute.com/&amp;sa=D&amp;source=editors"
+    h = page("Doc", "<p>text</p><a href='%s'>Gym</a>" % w)
+    for target in (T, ""):
+        got = cl.analyse_html(h, "https://docs.google.com/document/d/e/x/pub", target, brand={"gymroute.com"})
+        assert got["result"] == "live" and "Link found" in got["note"]
+    share = "https://www.facebook.com/sharer.php?u=https://gymroute.com/"
+    assert cl.unwrap_redirect(share, "x.com") == share
