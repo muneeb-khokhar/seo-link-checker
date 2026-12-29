@@ -2806,7 +2806,7 @@ def parse_seoparadox_rows(rows):
         da, ss = _metric_value(r[2]), _metric_value(r[5])
         if not da:  # 0 is this source's "nothing stored", never a real DA here
             continue
-        out[r[1].strip().lower()] = {"da": da, "spam": ss, "ok": True}
+        out[r[1].strip().lower()] = {"da": da, "spam": ss or None, "ok": True}
     return out
 
 
@@ -2844,6 +2844,58 @@ def fetch_seoparadox_metrics(domains):
         return {}
 
 
+KARMA_URL = "https://karma.domains/en/domain-authority-checker/"
+KARMA_CAP = 10  # the page takes ten domains at a time
+
+
+def parse_karma_rows(rows):
+    """[[domain, DA, SS], ...] -> {domain: entry}. The page shows 0 where
+    Moz itself shows "--" (checked on moz.com 2026-12-29: startupranking.com
+    and mystrikingly.com), so a 0 is "no value", never a score."""
+    out = {}
+    for r in rows or []:
+        if len(r) != 3 or "." not in (r[0] or ""):
+            continue
+        da, ss = _metric_value(r[1]), _metric_value(r[2])
+        if da:
+            out[r[0].strip().lower()] = {"da": da, "spam": ss or None, "ok": True}
+    return out
+
+
+def fetch_karma_metrics(domains):
+    """Ten domains through the public page, for what the other sources do
+    not know. {} on any trouble; a check for humans is never touched."""
+    domains = list(dict.fromkeys(domains))[:KARMA_CAP]
+    if not domains or not BROWSER_FALLBACK:
+        return {}
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                kwargs = {"locale": "en-US", "viewport": {"width": 1400, "height": 900}}
+                if _proxy_config():
+                    kwargs["proxy"] = _proxy_config()
+                page = browser.new_context(**kwargs).new_page()
+                page.goto(KARMA_URL, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(4000)
+                page.fill("textarea#da-checker-domains", "\n".join(domains))
+                page.get_by_role("button", name=re.compile("check domain authority", re.I)).click(timeout=15000)
+                page.wait_for_selector('td[title="Moz Domain Authority"]', timeout=90000)
+                page.wait_for_timeout(3000)
+                # Cells are read by their own label, never by position.
+                rows = page.evaluate("""() => [...document.querySelectorAll('table tr')].map(tr => {
+                    const v = t => (tr.querySelector('td[title^="' + t + '"]') || {}).innerText || '';
+                    return [tr.cells[0] ? tr.cells[0].innerText.trim() : '', v('Moz Domain Authority').trim(), v('Moz Spam Score').trim()];
+                })""")
+                return parse_karma_rows(rows)
+            finally:
+                browser.close()
+    except Exception as e:
+        print("metrics | karma gave no answer (%s)" % type(e).__name__)
+        return {}
+
+
 def fetch_metrics(hosts, pause=2.0, known=None):
     """DA + Spam Score per host, first value per field wins:
 
@@ -2851,6 +2903,7 @@ def fetch_metrics(hosts, pause=2.0, known=None):
          same root domain - no lookup needed at all;
       2. dapacheckhub.com (exact host; small free quota, cached hosts);
       3. SEO Paradox (root domains, 200 a day);
+      4. Karma Domains (ten a run), for hosts the others do not know;
 
     A subdomain takes its root domain's value (owner's decision,
     2026-12-21: that is the value Moz itself reports), except on the
@@ -2883,7 +2936,10 @@ def fetch_metrics(hosts, pause=2.0, known=None):
     for source, use_root in ((lambda m: fetch_dapa_metrics(m, pause=pause), False),
                              (lambda m: fetch_seoparadox_metrics(
                                  [root_domain(h) for h in m
-                                  if root_domain(h) not in NO_ROOT_FALLBACK]), True)):
+                                  if root_domain(h) not in NO_ROOT_FALLBACK]), True),
+                             (lambda m: fetch_karma_metrics(
+                                 [h if root_domain(h) in NO_ROOT_FALLBACK else root_domain(h)
+                                  for h in sorted(m, key=lambda h: merged[h]["da"] is not None)]), True)):
         todo = missing()
         if not todo:
             break

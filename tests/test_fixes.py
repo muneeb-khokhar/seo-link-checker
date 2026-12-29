@@ -149,3 +149,21 @@ def test_links_typed_without_https():
     assert cl.full_url(" hotfrog.com/company/a/b/e ") == "https://hotfrog.com/company/a/b/e"
     for same in ("https://a.com/x", "http://a.com", "to be added", "pending", ""):
         assert cl.full_url(same) == same
+
+
+def test_karma_zero_spam_is_no_value():
+    got = cl.parse_karma_rows([["DOMAIN", "", ""], ["startupranking.com", "73", "0"],
+                               ["loppi.se", "42", "6"], ["none.com", "0", "0"]])
+    assert got == {"startupranking.com": {"da": 73, "spam": None, "ok": True},
+                   "loppi.se": {"da": 42, "spam": 6, "ok": True}}
+
+
+def test_karma_is_asked_for_what_others_do_not_know(monkeypatch):
+    asked = []
+    monkeypatch.setattr(cl, "fetch_dapa_metrics", lambda m, pause=0: {})
+    monkeypatch.setattr(cl, "fetch_seoparadox_metrics", lambda d: {"a.com": {"da": 9, "spam": 2}})
+    monkeypatch.setattr(cl, "fetch_karma_metrics", lambda d: asked.extend(d) or {
+        "x.blogspot.com": {"da": 1, "spam": None}, "b.org": {"da": 24, "spam": 1}})
+    got = cl.fetch_metrics(["q.a.com", "x.blogspot.com", "f.b.org"])
+    assert asked == ["x.blogspot.com", "b.org"]
+    assert got["f.b.org"]["da"] == 24 and got["x.blogspot.com"]["da"] == 1 and got["q.a.com"]["spam"] == 2
