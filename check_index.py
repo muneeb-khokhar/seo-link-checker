@@ -73,7 +73,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import requests
 from bs4 import BeautifulSoup
 
-from check_links import (HEADERS, clean_header, find_col, norm_status,
+from check_links import (HEADERS, full_url, clean_header, find_col, norm_status,
                          parse_date, save_report_phase, write_cells)
 
 TABS = [
@@ -728,7 +728,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
 
     for r_i in sorted(range(hdr_i + 1, len(rows)), key=_age_key):
         row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
-        url = row[cols["url"]].strip()
+        url = full_url(row[cols["url"]])
         if not url.lower().startswith(("http://", "https://")):
             continue
         row_no = r_i + 1
@@ -933,7 +933,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
     candidates = []
     for r_i in range(hdr_i + 1, len(rows)):
         row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
-        url = row[cols["url"]].strip()
+        url = full_url(row[cols["url"]])
         if not url.lower().startswith(("http://", "https://")):
             continue
         if norm_status(row[cols["status"]]).lower() != cfg["ok"].lower():
@@ -954,7 +954,7 @@ def run_tab(ws, cfg, today, force=False, dry_run=False, recheck_days=7, pause=0.
             break
         row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
         row_no = r_i + 1
-        url = row[cols["url"]].strip()
+        url = full_url(row[cols["url"]])
         if url.lower().split("?")[0].split("#")[0].endswith(".pdf") and pdf_index_blocked(url):
             # The site's own gate forbids indexing this file, so there
             # is no search round to verify with. The row keeps its

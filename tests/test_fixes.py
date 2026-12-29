@@ -142,3 +142,10 @@ def test_engine_probe():
     assert ci.probe_engines(one, lambda u: ci.ERROR) == {"bing": False, "ddg": False}
     assert ci.search_evidence("https://x.com/a") == (ci.ERROR, ci.ERROR)
     assert ci.probe_engines(lambda u: ci.FOUND, lambda u: ci.ERROR)["bing"]
+
+
+def test_links_typed_without_https():
+    assert cl.full_url("gymroute.flazio.online") == "https://gymroute.flazio.online"
+    assert cl.full_url(" hotfrog.com/company/a/b/e ") == "https://hotfrog.com/company/a/b/e"
+    for same in ("https://a.com/x", "http://a.com", "to be added", "pending", ""):
+        assert cl.full_url(same) == same

@@ -181,6 +181,16 @@ TAB_NAME = os.environ.get("SHEET_TAB", "Backlinks")
 # --------------------------------------------------------------------------
 # URL helpers
 # --------------------------------------------------------------------------
+_BARE_URL = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?$", re.IGNORECASE)
+
+
+def full_url(raw):
+    """A link typed without "https://" is still that link. Only the copy
+    worked with is completed; the sheet's own cell is never written."""
+    s = (raw or "").strip()
+    return "https://" + s if _BARE_URL.match(s) else s
+
+
 def host_of(url):
     """Host of an absolute http(s) URL without 'www.', or '' if it is not a web link."""
     p = urlparse((url or "").strip())
@@ -3972,7 +3982,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=5400,
             stats["left_for_next_run"] += 1
             continue
         row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
-        url = row[cols["url"]].strip()
+        url = full_url(row[cols["url"]])
         if not url.lower().startswith(("http://", "https://")):
             continue
         status_now = norm_status(row[cols["status"]])
@@ -4141,7 +4151,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=5400,
         pending_rows = []  # (row_number, host) with an empty DA or SS cell
         for r_i in range(hdr_i + 1, len(rows)):
             rw = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
-            u = rw[cols["url"]].strip()
+            u = full_url(rw[cols["url"]])
             if not u.lower().startswith(("http://", "https://")):
                 continue
             if norm_status(rw[cols["status"]]).lower() in ("rejected",):
@@ -4177,7 +4187,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=5400,
             rw = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
             da = _metric_value(rw[cols["da"]].strip() or None) if cols["da"] is not None else None
             ss = _metric_value(rw[cols["ss"]].strip() or None) if cols["ss"] is not None else None
-            h = host_of(rw[cols["url"]].strip())
+            h = host_of(full_url(rw[cols["url"]]))
             if h and da is not None and ss is not None:
                 known.setdefault(h, {"da": da, "spam": ss})
                 known.setdefault(root_domain(h), {"da": da, "spam": ss})
