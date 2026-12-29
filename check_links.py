@@ -181,6 +181,16 @@ TAB_NAME = os.environ.get("SHEET_TAB", "Backlinks")
 # --------------------------------------------------------------------------
 # URL helpers
 # --------------------------------------------------------------------------
+_BARE_URL = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?$", re.IGNORECASE)
+
+
+def full_url(raw):
+    """A link typed without "https://" is still that link. Only the copy
+    worked with is completed; the sheet's own cell is never written."""
+    s = (raw or "").strip()
+    return "https://" + s if _BARE_URL.match(s) else s
+
+
 def host_of(url):
     """Host of an absolute http(s) URL without 'www.', or '' if it is not a web link."""
     p = urlparse((url or "").strip())
@@ -408,7 +418,103 @@ def page_meta(html):
     return out
 
 
-def analyse_html(html, final_url, target, via_browser=False):
+# Dead pages that answer 200 (2026-12-28): blog networks keep a suspended
+# account's URL and <title> alive and replace only the body ("This Account
+# is Suspended", "Account has been disabled due to a violation of Terms of
+# Service"), so status code and title both look healthy. Read the words
+# the visitor sees instead.
+_DEAD_ACCOUNT = re.compile(
+    r"\b(?:this |the |your )?(?:account|blog|site|website|user|profile|member)"
+    r"(?: you (?:are|were) looking for)?"
+    r" (?:is|was|has been|have been) (?:temporarily |permanently )?"
+    r"(?:suspended|disabled|deactivated|terminated|banned|deleted|removed|closed)\b",
+    re.IGNORECASE)
+_DEAD_PAGE = re.compile(
+    r"\b(?:page|post|article|story|document|blog|user|profile|file) (?:was |is |could )?not (?:be )?found\b"
+    r"|\b(?:page|post|article|story|document|file)(?: you(?:'re| are| were) looking for)?"
+    r" (?:is no longer available|no longer exists|does not exist|doesn['\u2019]t exist"
+    r"|has been (?:removed|deleted)|was (?:removed|deleted))\b"
+    r"|\berror 404\b|\b404 (?:error|not found|page)\b",
+    re.IGNORECASE)
+_DEAD_MAX_WORDS = 120  # a real article that merely mentions such words is longer
+SUSPENDED_NOTE = ("The page is gone: the site shows that the account or blog was "
+                  "suspended or removed, so the backlink is not there.")
+REMOVED_NOTE = "The page is gone: the site shows a \"not found\" or \"removed\" message instead of the backlink page."
+
+
+def _dead_note(headings, body):
+    """The note for a dead page, or None. `headings` are the title and
+    top headings; `body` is the main content's text. A heading that IS
+    such a message is proof; in the body it counts only when there is no
+    article around it."""
+    for h in headings:
+        h = " ".join((h or "").split())
+        if not h or len(h.split()) > 12:
+            continue
+        if re.match(r"(?:why|how|what|when|if|is|can|fix|my)\b", h, re.IGNORECASE):
+            continue  # an article ABOUT suspensions, not a suspended page
+        for pat, note in ((_DEAD_ACCOUNT, SUSPENDED_NOTE), (_DEAD_PAGE, REMOVED_NOTE)):
+            m = pat.search(h)
+            if m and len(h.split()) - len(m.group(0).split()) <= 3:
+                return note
+    body = " ".join((body or "").split())
+    if body and len(body.split()) <= _DEAD_MAX_WORDS:
+        if _DEAD_ACCOUNT.search(body):
+            return SUSPENDED_NOTE
+        if _DEAD_PAGE.search(body):
+            return REMOVED_NOTE
+    return None
+
+
+def dead_page_note(html):
+    try:
+        soup = BeautifulSoup(html or "", "html.parser")
+    except Exception:
+        return None
+    title = soup.title.get_text(" ") if soup.title else ""
+    for t in soup(["script", "style", "noscript", "template"]):
+        t.decompose()
+    main = soup.find("article") or soup.find("main") or soup.body or soup
+    # Only the main content's own headings: a sidebar or comment heading
+    # says nothing about the page itself.
+    headings = [title] + [h.get_text(" ") for h in main.find_all(["h1", "h2"])[:3]]
+    # Link text is left out of the word count: suspended blogs keep
+    # hundreds of hidden spam links around the one-line message.
+    for t in main.find_all("a"):
+        t.decompose()
+    return _dead_note(headings, main.get_text(" "))
+
+
+_WALL_TITLE = re.compile(r"just a moment|attention required|access denied|client challenge"
+                         r"|verify (?:that )?you are (?:a )?human|are you a robot|security check"
+                         r"|captcha|request blocked|403 forbidden", re.IGNORECASE)
+
+
+# Addresses only the logged-in owner can open. The public never sees a
+# backlink there, whatever the server answers.
+_PRIVATE_PATH = re.compile(r"/(?:dashboard|settings|my-articles|my-profile|wp-admin)(?:/|$)|/user/me/?$|/account/?$"
+                           r"|/users/profile/?$|^/submissions/?$", re.IGNORECASE)
+PRIVATE_NOTE = ("This address is a private account page (dashboard or settings) that only its "
+                "owner can open, so it is not a public backlink. Check by hand: replace it in "
+                "the sheet with the public page's address.")
+
+
+def is_private_url(url):
+    try:
+        return bool(_PRIVATE_PATH.search(urlparse((url or "").strip()).path or ""))
+    except Exception:
+        return False
+
+
+_BRAND_NOW = frozenset()  # the project's own domains for the row in flight (run() sets it)
+
+
+def _set_brand(hosts):
+    global _BRAND_NOW
+    _BRAND_NOW = frozenset(hosts or ())
+
+
+def analyse_html(html, final_url, target, via_browser=False, brand=None):
     """Look for a clickable link to the target page itself in this HTML.
 
     A link counts only when it points at the target page - same host
@@ -420,8 +526,24 @@ def analyse_html(html, final_url, target, via_browser=False):
     """
     meta = page_meta(html)
     want = target_parts(target)
+    brand = _BRAND_NOW if brand is None else brand
     if not want:
-        return dict({"result": "live", "note": "Page opens. No target page is set, so the link itself was not checked.", "html": html, "final_url": final_url}, **meta)
+        dead = dead_page_note(html)
+        if dead:
+            return dict({"result": "gone", "note": dead, "html": html, "final_url": final_url}, **meta)
+        # No Target page in the sheet: any link to the project's own site
+        # is the backlink.
+        for a in BeautifulSoup(html or "", "html.parser").find_all("a", href=True):
+            absolute = unwrap_redirect(urljoin(final_url, a["href"].strip()), host_of(final_url))
+            if brand and host_of(absolute) in brand:
+                return dict({"result": "live", "note": "Link found to your site: %s. No target page is set in the sheet."
+                             % absolute, "html": html, "final_url": final_url}, **meta)
+        if brand:
+            note = ("Page opens, but no link to your site (%s) was found on it. No target page is set in the sheet."
+                    % ", ".join(sorted(brand)))
+        else:
+            note = "Page opens. No target page is set, so the link itself was not checked."
+        return dict({"result": "live", "note": note, "html": html, "final_url": final_url}, **meta)
     suffix = " (checked in a real browser)" if via_browser else ""
 
     soup = BeautifulSoup(html, "html.parser")
@@ -443,6 +565,9 @@ def analyse_html(html, final_url, target, via_browser=False):
         # above has already run, so a page that does link to the target
         # still returns live.
         return dict({"result": "gone", "note": "The page is gone (404).", "html": html, "final_url": final_url}, **meta)
+    dead = dead_page_note(html)
+    if dead:
+        return dict({"result": "gone", "note": dead, "html": html, "final_url": final_url}, **meta)
     return None
 
 
@@ -497,10 +622,17 @@ _PASSWORD_INPUT = re.compile(r"""<input\b[^>]*type\s*=\s*["']?password""", re.IG
 def _looks_like_login_page(html):
     """The landed page is clearly a login form: it asks for a password
     and its title talks about logging or signing in."""
-    if not html or not _PASSWORD_INPUT.search(html):
+    if not html:
         return False
-    title = (page_meta(html).get("title") or "").lower()
-    return "log in" in title or "login" in title or "sign in" in title
+    meta = page_meta(html)
+    title = (meta.get("title") or "").strip().lower()
+    if not title.startswith(("log in", "login", "sign in", "signin")):
+        # "in" anywhere used to be enough, but only next to a password box.
+        return bool(_PASSWORD_INPUT.search(html)) and (
+            "log in" in title or "login" in title or "sign in" in title)
+    canon = _url_path(meta.get("canonical") or "").lower()
+    return bool(_PASSWORD_INPUT.search(html)) or any(
+        canon.endswith(p) for p in _LOGIN_PATHS + ("/sign_in",))
 
 
 def landing_kind(requested_url, final_url, html=None):
@@ -516,8 +648,10 @@ def landing_kind(requested_url, final_url, html=None):
     backlink page."""
     req = (host_of(requested_url), _url_path(requested_url))
     fin = (host_of(final_url), _url_path(final_url))
-    if not fin[0] or req == fin:
+    if not fin[0]:
         return None
+    if req == fin:
+        return "login" if _looks_like_login_page(html) else None
     if fin[0] == req[0] and fin[1] == "/" and req[1] != "/":
         return "home"
     low = fin[1].lower()
@@ -1089,7 +1223,13 @@ def brand_hosts(project, text):
     if "premium" in p:
         hosts.add("premiumcustomshippingboxes.com")
     if "xcentric" in p:
-        hosts.add("xcentricservices.com")
+        hosts.update(("xcentricservices.com", "blog.xcentricservices.com"))
+    if "gymroute" in p:
+        hosts.add("gymroute.com")
+    if "glommico" in p:
+        hosts.add("glommico.com")
+    if "dental aesthetics" in p:
+        hosts.add("dentalaesthetics.pk")
     for m in _URL_IN_TEXT.finditer(text or ""):
         h = host_of(m.group(0))
         if h:
@@ -1665,11 +1805,21 @@ def reader_verdict(url, target, forum=False):
     m_err = re.search(r"Target URL returned error (404|410)", text)
     if m_err:
         return {"result": "gone", "note": "The page is gone (%s)." % m_err.group(1)}
+    title = ""
     for line in text.splitlines():
         if line.startswith("Title:"):
+            title = line[6:].strip()
             if "404" in line:
                 return {"result": "gone", "note": "The page is gone (404)."}
             break
+    body = text.split("Markdown Content:", 1)[-1]
+    words = len(re.sub(r"\(https?://[^)]*\)", " ", body).split())
+    # The reader can be shown the same bot wall this script is shown, and
+    # still answer 200. That copy is the wall, not the page: no verdict.
+    if _WALL_TITLE.search(title) or (words < 60 and _WALL_TITLE.search(body)):
+        return None
+    if words < 5:
+        return None
     mismatch = None
     for m in _MD_URL.finditer(text):
         u = m.group(0).rstrip(".,;:")
@@ -1685,6 +1835,10 @@ def reader_verdict(url, target, forum=False):
                     "reader_text": text}
         if mismatch is None:
             mismatch = _mismatch_url(u, want)
+    heads = [title] + [l.lstrip("# ") for l in body.splitlines() if re.match(r"#{1,2} ", l)][:3]
+    dead = _dead_note(heads, re.sub(r"\(https?://[^)]*\)", " ", body))
+    if dead:
+        return {"result": "gone", "note": dead}
     if forum:
         return {
             "result": "manual",
@@ -2218,6 +2372,8 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
     Type says): the comment is found by its words across every page of
     the thread; finding it settles Live, and a link inside it settles
     the Index status."""
+    if is_private_url(url):
+        return {"result": "manual", "note": PRIVATE_NOTE}
     if url.lower().split("?")[0].split("#")[0].endswith(".pdf"):
         verdict = pdf_verdict(url, target, anchor)
         if verdict is not None:
@@ -2310,6 +2466,12 @@ def check_link(url, target, forum=False, community=False, comment_mode=False, ho
                     "could not be confirmed in any way. It will be retried automatically." % code,
         }
     if code == 429 or code >= 500:
+        # Refused or failing for THIS script's network; a browser or the
+        # reader may still see the page.
+        verdict = _browser_then_reader(url, target, forum=forum, community=community,
+                                       comment_mode=comment_mode)
+        if verdict is not None:
+            return verdict
         return {"result": "retry", "note": "The site answered with an error (HTTP %d), so the page could not be checked. It will be tried again tomorrow." % code}
     if not 200 <= code < 300:
         return {"result": "manual", "note": "The page answered in an unexpected way (HTTP %d). Check by hand." % code}
@@ -2611,145 +2773,125 @@ def fetch_dapa_metrics(hosts, pause=2.0):
 
 
 # ---------------------------------------------------------------------------
-# Second metrics source: the Seomator free DA checker's data endpoint
-# (plain HTTP POST of one domain, no account, no key - the same checker
-# the browser extension uses, driven through its JSON endpoint instead
-# of the page). Live-verified from a datacenter network on 2026-11-10
-# against Moz ground truth: producthunt.com 90 / 1 and heyfreaks.com
-# 37 / 3 came back exact. A host this source has no Moz row for is
-# answered with nulls (medium.com) - no value, never a wrong one - and
-# a spamScore of -1 is its "not available" marker, likewise never a
-# value; found=False means the same.
+# Second metrics source: SEO Paradox's free bulk checker (no account, no
+# captcha, 200 domains a day), driven through its public page in the real
+# browser. Verified 2026-12-28 against nine values already in the sheet
+# (flipboard 91/8, medium 95/1, goodreads 93/5, dev.to 84/1, wakelet 76/1,
+# blogocial 71/16, worldblogged 66/28, livebloggs 66/18, hashnode 63/1):
+# all exact. It stores root domains only. It replaces Seomator, whose
+# endpoint stopped returning Moz values in December 2026.
 # ---------------------------------------------------------------------------
-SEOMATOR_API_URL = ("https://seomator-geo-audit.emreelbeyoglu.workers.dev"
-                    "/api/tools/domain-authority")
-SEOMATOR_HEADERS = dict(HEADERS, Origin="https://seomator.com",
-                        Referer="https://seomator.com/free-domain-authority-checker")
-SEOMATOR_RUN_CAP = 200        # attempts per run on this source
-SEOMATOR_MAX_CONSEC_FAIL = 3  # transport failures in a row: source rests
+SEOPARADOX_URL = "https://seoparadox.com/da-pa-checker"
+SEOPARADOX_CAP = 190
+# Moz scores these platforms' subdomains separately: the root's number
+# would be wrong for them.
+NO_ROOT_FALLBACK = frozenset({"blogspot.com"})
+_TWO_PART_TLD = re.compile(r"\.(?:co|com|org|net|gov|edu|ac)\.[a-z]{2}$")
 
 
-def parse_seomator_metrics(payload):
-    """One Seomator endpoint answer -> {"da": int|None, "spam":
-    int|None, "ok": bool}, or None when the payload is not a usable
-    answer at all. Null values, a negative spam marker and found=False
-    all mean 'not available' (ok=False), never numbers."""
-    if not isinstance(payload, dict):
-        return None
-    data = payload.get("data")
-    if not isinstance(data, dict):
-        return None
-    if not data.get("found"):
-        return {"da": None, "spam": None, "ok": False}
-    da = _metric_value(data.get("domainAuthority"))
-    spam = _metric_value(data.get("spamScore"))
-    return {"da": da, "spam": spam, "ok": da is not None or spam is not None}
+def root_domain(host):
+    """The registrable domain Moz rolls a subdomain up to."""
+    parts = (host or "").lower().split(".")
+    keep = 3 if _TWO_PART_TLD.search("." + (host or "").lower()) else 2
+    return ".".join(parts[-keep:])
 
 
-def _seomator_one(host, timeout=45):
-    """One host against the Seomator endpoint. Returns (entry, failed):
-    entry is the parsed answer (its fields are None when the source has
-    no values for the host); failed is True only for a transport/HTTP
-    failure (including a 429 quota answer), which counts towards the
-    source resting for the rest of the run. Never raises."""
-    try:
-        r = requests.post(SEOMATOR_API_URL, headers=SEOMATOR_HEADERS,
-                          timeout=timeout, json={"domain": host})
-        if r is None or r.status_code != 200:
-            return None, True
-        try:
-            payload = r.json()
-        except Exception:
-            return None, True
-        entry = parse_seomator_metrics(payload)
-        if entry is None:
-            return None, True
-        return entry, False
-    except Exception:
-        return None, True
-
-
-def fetch_seomator_metrics(hosts, pause=0.5, cap=SEOMATOR_RUN_CAP):
-    """DA + Spam Score per host from the Seomator endpoint, in the
-    caller's order. At most `cap` attempts per run; after a 429 or
-    SEOMATOR_MAX_CONSEC_FAIL transport failures in a row the source
-    rests for the rest of the run - a limited source is left alone, not
-    hammered. Hosts the source answered (with or without values) are
-    present in the result; hosts never attempted are absent. Never
-    raises."""
+def parse_seoparadox_rows(rows):
+    """[[no, domain, DA, PA, DR, SS], ...] -> {domain: entry}. The columns
+    are fixed by the header check in the caller; a dash is no value."""
     out = {}
-    attempts = 0
-    consec_fail = 0
-    for host in hosts:
-        if attempts >= cap or consec_fail >= SEOMATOR_MAX_CONSEC_FAIL:
-            break
-        if attempts and pause:
-            time.sleep(pause)
-        attempts += 1
-        entry, failed = _seomator_one(host)
-        if failed:
-            consec_fail += 1
+    for r in rows or []:
+        if len(r) != 6 or "." not in r[1]:
             continue
-        consec_fail = 0
-        out[host] = entry
+        da, ss = _metric_value(r[2]), _metric_value(r[5])
+        if not da:  # 0 is this source's "nothing stored", never a real DA here
+            continue
+        out[r[1].strip().lower()] = {"da": da, "spam": ss, "ok": True}
     return out
 
 
-def fetch_metrics(hosts, pause=2.0):
-    """DA + Spam Score for any number of hosts, rotating over the free
-    Moz-data sources that reproduce Moz's own numbers (every one of
-    them live-verified against Moz ground truth on 2026-11-10 - see
-    the source notes above each fetcher):
+def fetch_seoparadox_metrics(domains):
+    """One bulk lookup through the public page. {} on any trouble."""
+    domains = list(dict.fromkeys(domains))[:SEOPARADOX_CAP]
+    if not domains or not BROWSER_FALLBACK:
+        return {}
+    try:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                kwargs = {"locale": "en-US", "viewport": {"width": 1400, "height": 900}}
+                if _proxy_config():
+                    kwargs["proxy"] = _proxy_config()
+                page = browser.new_context(**kwargs).new_page()
+                page.goto(SEOPARADOX_URL, wait_until="domcontentloaded", timeout=60000)
+                page.wait_for_timeout(4000)
+                page.fill("textarea", "\n".join(domains))
+                page.get_by_role("button", name=re.compile("check authority", re.I)).click(timeout=15000)
+                page.wait_for_selector("table tbody tr", timeout=60000)
+                page.wait_for_timeout(2000)
+                head = [h.strip().upper() for h in page.locator("table thead th").all_inner_texts()]
+                if head != ["NO.", "DOMAIN", "DA", "PA", "DR", "SS"]:
+                    print("metrics | seoparadox changed its table (%s); source skipped" % head)
+                    return {}
+                rows = page.evaluate("() => [...document.querySelectorAll('table tbody tr')]"
+                                     ".map(tr => [...tr.cells].map(c => c.innerText.trim()))")
+                return parse_seoparadox_rows(rows)
+            finally:
+                browser.close()
+    except Exception as e:
+        print("metrics | seoparadox gave no answer (%s)" % type(e).__name__)
+        return {}
 
-      1. Seomator's checker endpoint (per host; DA and SS together);
-      2. dapacheckhub.com (batched; see fetch_dapa_metrics) for the
-         hosts and fields the first source could not fill - its free
-         quota from one network is small, so it serves as the second
-         pass, not the workhorse.
 
-    The first value returned for a field wins: a later source only
-    fills fields that are still empty, and a source's failure or
-    limit-marked rows never erase values. Two sources tested the same
-    day are deliberately NOT in this rotation: bulkdapa.site disagreed
-    with Moz ground truth (heyfreaks.com DA 36 vs Moz 37), and a guest
-    cannot use dapachecker.org's web checker without an account-free
-    captcha token (plain-HTTP replay is answered HTTP 401 'Req Key
-    invalid'; its form requires a Cloudflare Turnstile token minted
-    in a real browser - the extension's channel covers it there).
-    The return shape matches fetch_dapa_metrics. Never raises.
-    """
+def fetch_metrics(hosts, pause=2.0, known=None):
+    """DA + Spam Score per host, first value per field wins:
+
+      1. `known`: values already in the sheet for the same host or the
+         same root domain - no lookup needed at all;
+      2. dapacheckhub.com (exact host; small free quota, cached hosts);
+      3. SEO Paradox (root domains, 200 a day);
+
+    A subdomain takes its root domain's value (owner's decision,
+    2026-12-21: that is the value Moz itself reports), except on the
+    platforms in NO_ROOT_FALLBACK. Never raises."""
     hosts = [h for h in dict.fromkeys(
         h.strip().lower() for h in hosts if h and h.strip())]
-    if not hosts:
-        return {}
-    merged = {}
-    try:
-        seo = fetch_seomator_metrics(hosts)
-    except Exception:
-        seo = {}
-    for host, entry in (seo or {}).items():
-        if entry:
-            merged[host] = {"da": entry.get("da"), "spam": entry.get("spam"),
-                            "ok": bool(entry.get("ok"))}
-    missing = [h for h in hosts
-               if merged.get(h, {}).get("da") is None
-               or merged.get(h, {}).get("spam") is None]
-    if missing:
-        try:
-            hub = fetch_dapa_metrics(missing, pause=pause)
-        except Exception:
-            hub = {}
-        for host, entry in (hub or {}).items():
-            if not entry:
-                continue
-            cur = merged.setdefault(
-                host, {"da": None, "spam": None, "ok": False})
-            if cur["da"] is None and entry.get("da") is not None:
-                cur["da"] = entry["da"]
-            if cur["spam"] is None and entry.get("spam") is not None:
-                cur["spam"] = entry["spam"]
+    merged = {h: {"da": None, "spam": None, "ok": False} for h in hosts}
+
+    def take(found, use_root):
+        for h in hosts:
+            cur = merged[h]
+            root = root_domain(h)
+            keys = [h] + ([root] if use_root and root not in NO_ROOT_FALLBACK else [])
+            for k in keys:
+                e = (found or {}).get(k) or {}
+                # Both numbers must come from one record, or a cell filled
+                # from one domain would sit beside another domain's score.
+                if cur["da"] is None and e.get("da") is not None:
+                    cur["da"] = e["da"]
+                    if e.get("spam") is not None:
+                        cur["spam"] = e["spam"]
+                elif cur["da"] is not None and cur["da"] == e.get("da") and cur["spam"] is None:
+                    cur["spam"] = e.get("spam")
             cur["ok"] = cur["da"] is not None or cur["spam"] is not None
-    return merged
+
+    def missing():
+        return [h for h in hosts if merged[h]["da"] is None or merged[h]["spam"] is None]
+
+    take(known, True)
+    for source, use_root in ((lambda m: fetch_dapa_metrics(m, pause=pause), False),
+                             (lambda m: fetch_seoparadox_metrics(
+                                 [root_domain(h) for h in m
+                                  if root_domain(h) not in NO_ROOT_FALLBACK]), True)):
+        todo = missing()
+        if not todo:
+            break
+        try:
+            take(source(todo), use_root)
+        except Exception:
+            pass
+    return {h: e for h, e in merged.items() if e["ok"]}
 
 
 # --------------------------------------------------------------------------
@@ -3527,6 +3669,23 @@ CHECK_FAILED_NOTE = "The check could not be finished for this row. It will be tr
 UNSEEN_NOTE_MARKERS = ("blocked the automatic check",
                        "could not be confirmed in any way")
 STATUS_UNCONFIRMED_SENTENCE = "The status shown was not confirmed by this check."
+# B8 (2026-12-21): a reader-copy miss must not re-mark a row the
+# browser extension already confirmed. Sites that wall off datacenter
+# fetches (Medium, Substack, Product Hunt and the blog networks) can
+# only be read here as a plain-text copy, and that copy often carries
+# no target link even when the real page does - so the verdict is
+# page-alive Live with a "Manual check" note. The extension confirms
+# the row in the owner's browser, then the next 3-day recheck here
+# stamped the manual marker straight back on: 99 rows churned that
+# way and the manual queue could never drain. When the row already
+# stands Live on a browser confirmation, the miss is recorded as a
+# plain disclosure - browser token kept, B7 sentence kept, no manual
+# marker - so the row stays settled until the extension's own verify
+# rotation looks again. Rows never browser-confirmed keep the marker
+# and stay in the extension's queue exactly as before.
+READER_MISS_NOTE_PREFIX = ("Manual check: a plain-text copy of the page "
+                           "was read, but your link was not found")
+BROWSER_CONFIRMED_TOKEN = "(checked in your browser)"
 
 
 def _second_pass_exempt(result):
@@ -3556,9 +3715,9 @@ def _second_pass_pick(first, second):
     return first
 
 
-def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300, checker=check_link, pause=1.5,
+def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=5400, checker=check_link, pause=1.5,
         metrics_fetcher=None, index_gate=None,
-        second_pass_pause=SECOND_PASS_PAUSE, second_pass_cap=SECOND_PASS_CAP):
+        second_pass_pause=SECOND_PASS_PAUSE, second_pass_cap=SECOND_PASS_CAP, only_rows=None):
     gate = index_gate if index_gate is not None else pdf_gate_blocks
     rows = ws.get_all_values()
     hdr_i = find_header_row(rows)
@@ -3656,9 +3815,22 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
                   "could not be seen" % (row_no, kind))
             kind = "manual"
             stats["revalidated"] += 1
-        if kind == "manual" and status_now in ("Live", "404") \
+        if kind in ("manual", "retry") and status_now in ("Live", "404") \
                 and STATUS_UNCONFIRMED_SENTENCE not in note:
             note = note + " " + STATUS_UNCONFIRMED_SENTENCE
+        if kind == "live" and status_now == "Live" \
+                and note.startswith(READER_MISS_NOTE_PREFIX) \
+                and BROWSER_CONFIRMED_TOKEN in str(ctx["row"][cols["note"]] or ""):
+            kept = ""
+            marker = "The page does link to your site"
+            if marker in note:
+                kept = " " + note[note.index(marker):].replace(
+                    " It will be retried automatically.", "")
+            note = ("Your link was confirmed earlier (checked in your "
+                    "browser). A plain-text copy of the page was read "
+                    "today, but your link was not found in it." + kept +
+                    " " + STATUS_UNCONFIRMED_SENTENCE)
+            stats["browser_kept"] += 1
         stats[kind] += 1
         if kind in report:
             report["checked"] += 1
@@ -3797,12 +3969,20 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
             settled_since_flush = 0
             flush()
 
-    for r_i in range(hdr_i + 1, len(rows)):
+    # Never-checked rows first, then the longest-unchecked. Going top to
+    # bottom starved the newest rows: whenever the time budget ran out it
+    # was always the bottom of the sheet that went unchecked.
+    def _age_key(i):
+        r = rows[i]
+        last = parse_date(r[cols["checked"]]) if cols["checked"] < len(r) else None
+        return (last or date.min, i)
+
+    for r_i in sorted(range(hdr_i + 1, len(rows)), key=_age_key):
         if time.time() - started > max_seconds:
             stats["left_for_next_run"] += 1
             continue
         row = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
-        url = row[cols["url"]].strip()
+        url = full_url(row[cols["url"]])
         if not url.lower().startswith(("http://", "https://")):
             continue
         status_now = norm_status(row[cols["status"]])
@@ -3844,6 +4024,10 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
             if m and "comment was not found" in (prev_note or "").lower():
                 prev_miss_date = parse_date(m.group(1))
         anchor_text = row[cols["keyword"]] if cols.get("keyword") is not None else ""
+        if only_rows and (r_i + 1) not in only_rows:
+            continue
+        brand = brand_hosts(row[cols["project"]] if cols.get("project") is not None else "", "")
+        _set_brand(brand)
         try:
             result = checker(url, target_cell, forum=(row_type == "forum"),
                              community=(row_type == "community"),
@@ -3874,7 +4058,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
         ctx = {"row_no": r_i + 1, "url": url, "target": target_cell,
                "row_type": row_type, "status_now": status_now,
                "index_now": index_now, "comment_mode": comment_mode,
-               "anchor": anchor_text, "row": row,
+               "anchor": anchor_text, "row": row, "brand": brand,
                "kwargs": {"forum": row_type == "forum",
                           "community": row_type == "community",
                           "comment_mode": comment_mode, "hosts": hosts,
@@ -3904,6 +4088,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
         if second_pass_pause:
             time.sleep(second_pass_pause)
         for ctx, first in deferred:
+            _set_brand(ctx["brand"])
             try:
                 result = checker(ctx["url"], ctx["target"], **ctx["kwargs"])
                 if ctx["row_type"] == "image submission" and not ctx["comment_mode"]:
@@ -3966,7 +4151,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
         pending_rows = []  # (row_number, host) with an empty DA or SS cell
         for r_i in range(hdr_i + 1, len(rows)):
             rw = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
-            u = rw[cols["url"]].strip()
+            u = full_url(rw[cols["url"]])
             if not u.lower().startswith(("http://", "https://")):
                 continue
             if norm_status(rw[cols["status"]]).lower() in ("rejected",):
@@ -3984,7 +4169,7 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
                     pending_rows.append((r_i + 1, h))
 
         ordered_hosts, seen_h = [], set()
-        for _rn, h in pending_rows + metric_rows:
+        for _rn, h in pending_rows:
             if h and h not in seen_h:
                 seen_h.add(h)
                 ordered_hosts.append(h)
@@ -3994,17 +4179,23 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
         report["metrics_pending_hosts"] = sum(
             1 for h in hosts if h in pending_hosts)
 
-        # Rows that may receive values: pending rows first, then the rows
-        # checked this run; a row appears once even if it is in both.
-        write_rows, seen_r = [], set()
-        for rn, h in pending_rows + metric_rows:
-            if h in host_set and (rn, h) not in seen_r:
-                seen_r.add((rn, h))
-                write_rows.append((rn, h))
+        # Only rows with an empty cell receive values, and only in that
+        # empty cell: a value already in the sheet is never overwritten.
+        write_rows = pending_rows
+        known = {}
+        for r_i in range(hdr_i + 1, len(rows)):
+            rw = rows[r_i] + [""] * max(0, width - len(rows[r_i]))
+            da = _metric_value(rw[cols["da"]].strip() or None) if cols["da"] is not None else None
+            ss = _metric_value(rw[cols["ss"]].strip() or None) if cols["ss"] is not None else None
+            h = host_of(full_url(rw[cols["url"]]))
+            if h and da is not None and ss is not None:
+                known.setdefault(h, {"da": da, "spam": ss})
+                known.setdefault(root_domain(h), {"da": da, "spam": ss})
 
         if hosts:
             metrics["hosts_attempted"] = len(hosts)
-            fetcher = metrics_fetcher if metrics_fetcher is not None else fetch_metrics
+            fetcher = (metrics_fetcher if metrics_fetcher is not None
+                       else (lambda hs: fetch_metrics(hs, known=known)))
             try:
                 found = fetcher(hosts) or {}
             except Exception:
@@ -4016,10 +4207,13 @@ def run(ws, today, force=False, dry_run=False, recheck_days=3, max_seconds=3300,
                     continue
                 if entry.get("da") is not None or entry.get("spam") is not None:
                     served.add(h)
-                if cols["da"] is not None and entry.get("da") is not None:
+                have = rows[row_no - 1] + [""] * max(0, width - len(rows[row_no - 1]))
+                if (cols["da"] is not None and entry.get("da") is not None
+                        and not have[cols["da"]].strip()):
                     status_cells.append((row_no, cols["da"], entry["da"]))
                     metrics["da_filled"] += 1
-                if cols["ss"] is not None and entry.get("spam") is not None:
+                if (cols["ss"] is not None and entry.get("spam") is not None
+                        and not have[cols["ss"]].strip()):
                     status_cells.append((row_no, cols["ss"], entry["spam"]))
                     metrics["ss_filled"] += 1
             metrics["failed_hosts"] = [h for h in hosts if h not in served]
@@ -4071,10 +4265,14 @@ def open_worksheet():
 
 
 # Phase 2 (indexing) gets its own hard time budget, well inside the
-# workflow's 2-hour job cap alongside phase 1's own 55-minute budget:
-# a phase that overruns the cap loses the whole run, as 2026-12-09's
-# cancelled check run proved.
-INDEX_PHASE_MAX_SECONDS = 1500
+# workflow's job cap alongside phase 1's own budget: a phase that
+# overruns the cap loses the whole run, as 2026-12-09's cancelled
+# check run proved. The budgets were sized for a private repo's
+# included Actions minutes; the repo went public on 2026-12-16
+# (unlimited minutes, workflow cap raised to 240 minutes), so both
+# phases get room to drain their queues instead of starving them -
+# the 25-minute phase 2 left 38 rows index-overdue by 2026-12-20.
+INDEX_PHASE_MAX_SECONDS = 3600
 
 
 def main():
@@ -4092,7 +4290,10 @@ def main():
     dry_run = args.dry_run or os.environ.get("DRY_RUN", "").lower() in ("true", "1", "yes")
     today = datetime.now(timezone.utc).date()
     ws = open_worksheet()
-    run(ws, today, force=force, dry_run=dry_run)
+    only_rows = {int(n) for n in re.findall(r"\d+", os.environ.get("ONLY_ROWS", ""))}
+    if only_rows and not dry_run:
+        raise SystemExit("ONLY_ROWS is a test option and needs a dry run.")
+    run(ws, today, force=force, dry_run=dry_run, only_rows=only_rows)
 
     print("\n=== Phase 2: indexing ===")
     if args.no_index or os.environ.get("SKIP_INDEX", "").lower() in ("true", "1", "yes"):

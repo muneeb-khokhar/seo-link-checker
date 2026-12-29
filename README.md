@@ -19,7 +19,10 @@ The script tries to open the page in this order — if the first method fails, i
 | Timeout, or the site is down (5xx) | unchanged | unchanged | "It will be tried again tomorrow" |
 
 - **Live and Pending together:** whenever a row is Live — newly, or kept Live on a re-check — and its Index status cell is still empty, the same write sets Index status to **Pending**, so the index rounds have a status to start from. This never applies to Social Bookmarking rows (indexing is off for them), never replaces a verdict the same check already set (a comment link decides Indexed / Non-indexed itself), and never applies to a PDF file the site forbids indexing — phase 2's gate gives such a file no Index status at all, only its skip note.
-- **Daily retry:** a row whose last result stayed unconfirmed (its note says "Manual check" or "Check by hand") is checked again in **every daily run** until Live or 404 is confirmed. Confirmed rows are re-checked every 7 days.
+- **Daily retry:** a row whose last result stayed unconfirmed (its note says "Manual check" or "Check by hand") is checked again in **every daily run** until Live or 404 is confirmed. Confirmed rows are re-checked every 3 days.
+- **Order:** never-checked rows first, then the longest-unchecked, so new rows at the bottom are not left out when the time budget ends.
+- **Dead pages that still open:** a page that opens but shows "account suspended", "disabled", "page not found" or similar is marked 404. A private dashboard or settings address is never called Live; the note asks for the public address.
+- **No Target page:** the script looks for any link to the project's own site and says in the note whether it found one.
 - Rows marked `Rejected` are skipped. A row with an empty URL is skipped.
 - The columns used must already exist in the sheet — the script never changes the layout and never creates a column: **Link status**, **Last checked**, **Auto check note**. If a required column is missing, that tab is skipped and the reason is written in the log. Your own **Notes** column is never read and never written by the script.
 
@@ -28,6 +31,8 @@ The script tries to open the page in this order — if the first method fails, i
 The scope is only the **Backlinks tab**. Every row runs on its own **Date**: index rounds start at **Date+7**, and after a row becomes Non-indexed they repeat every **7 days** until the row is **Indexed**. Once a row is Indexed, its index checks stop (its live checks continue). Rows with a 404 are skipped, and Social Bookmarking rows have no index rounds. For Forum and community-comment rows, indexing is decided by the link inside their comment — these search rounds do not apply to them.
 
 In each round the script searches the page's exact URL and a `site:` search on **two separate sources**: **Bing** and **DuckDuckGo**. Each source's answer is one of: **FOUND** (the exact URL is present in the results), **NOT_FOUND** (the search ran fine and the URL was not found), or **ERROR** (the search could not run at all — block/timeout).
+
+Before the round, the script tests each search engine with well-known pages. An engine that cannot find them is not used that day; if none works, no Index status or note is touched. From GitHub's network neither engine passes this test (2026-12-28), so index checks depend on the browser extension.
 
 - **FOUND** on either source → the script sets **Indexed** right away.
 - Found nowhere → the script **only writes a note** (a dated not-found record) — **the script never sets Non-indexed itself**. The Non-indexed decision is made by the checker extension: after its own Google + Bing check and a re-check 60 minutes later, it sets the status by combining that with the script's record.
@@ -104,6 +109,7 @@ How it works:
 
 - The metric host is the Backlink URL's hostname, with subdomains kept (`news.bangboxonline.com`) and `www.` stripped.
 - All unique hosts of a run are fetched in **one batch**: the script opens the source once for its form token and submits a single request for up to 50 hosts.
+- **Sources, in order:** values already in the sheet for the same site; [dapacheckhub.com](https://dapacheckhub.com/); [seoparadox.com](https://seoparadox.com/da-pa-checker) (200 domains a day). All are free Moz data with no account. A subdomain takes its root domain's value, except blogspot.com. Only empty cells are filled.
 - **Source:** [dapacheckhub.com](https://dapacheckhub.com/) — a free checker (no account, no API key) that serves real Moz data. Verified against the sheet's own values on 2026-11-02: it returned DA 95 / Spam 1 for medium.com, exactly the sheet's DA 95 for the Medium row.
 - **Write rule:** a DA or SS cell is written only when the source returns a plausible fresh value (a number from 0 to 100). Each value is judged on its own — if Spam Score is missing but DA is present, DA alone is written.
 - **Keep-old-on-failure:** if a host fails or the source answers "Free limit reached", the existing cell values are left untouched. No value is ever guessed or blanked.

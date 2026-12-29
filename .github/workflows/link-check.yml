@@ -11,6 +11,10 @@ on:
         description: "Dry run: show what would change, write nothing to the sheet"
         type: boolean
         default: false
+      only_rows:
+        description: "Test: check only these sheet rows (e.g. 74,128,247). Dry run only"
+        type: string
+        default: ""
       report_only:
         description: "Report only: build the combined PDF from the sheet and email it, without checking links"
         type: boolean
@@ -61,6 +65,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           FORCE: ${{ inputs.force }}
           DRY_RUN: ${{ inputs.dry_run }}
+          ONLY_ROWS: ${{ inputs.only_rows }}
           LINK_CHECK_NO_EMAIL: "1"
         run: python check_links.py
 
