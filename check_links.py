@@ -205,6 +205,17 @@ _REDIRECT_PARAMS = ("url", "u", "target", "redirect", "redirect_url", "to",
 _MD_LINK = re.compile(r"\]\(\s*(https?://[^\s)]+)", re.IGNORECASE)
 
 
+# Sites that send every outgoing link through an address of their own, on
+# another host than the page (Google Docs: google.com/url?q=...). Share
+# buttons are not in this list on purpose. Same list as the extension.
+_OUT_LINKS = (
+    (re.compile(r"^google\.[a-z.]+$"), "/url", ("q", "url")),
+    (re.compile(r"^lm?\.(?:facebook|instagram)\.com$"), "/", ("u",)),
+    (re.compile(r"^out\.reddit\.com$"), "/", ("url",)),
+    (re.compile(r"^vk\.com$"), "/away", ("to",)),
+)
+
+
 def unwrap_redirect(url, base_host):
     """Resolve a same-origin redirect wrapper to the URL it lands on.
 
@@ -221,6 +232,12 @@ def unwrap_redirect(url, base_host):
         p = urlparse(url or "")
     except Exception:
         return url
+    for host, path, names in _OUT_LINKS:
+        if host.match(host_of(url)) and p.path.startswith(path):
+            for part in p.query.split("&"):
+                name, _, value = part.partition("=")
+                if name in names and unquote(value).lower().startswith(("http://", "https://")):
+                    return unquote(value)
     if not base_host or host_of(url) != base_host or not p.query:
         return url
     for part in p.query.split("&"):
