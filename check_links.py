@@ -503,7 +503,7 @@ def dead_page_note(html):
 
 
 _WALL_TITLE = re.compile(r"just a moment|attention required|access denied|client challenge"
-                         r"|verify (?:that )?you are (?:a )?human|are you a robot|security check"
+                         r"|verify (?:that )?you are (?:a )?human|are you a robot|security (?:check|verification)"
                          r"|captcha|request blocked|403 forbidden", re.IGNORECASE)
 
 
@@ -2861,6 +2861,42 @@ def fetch_seoparadox_metrics(domains):
         return {}
 
 
+MOZ_API_URL = "https://api.moz.com/jsonrpc"
+MOZ_API_CAP = 15  # a run; the free plan has 50 lookups a month
+
+
+def fetch_moz_api_metrics(domains, token=None, pause=11, post=None):
+    """Moz's own API, for hosts whose DA no other source knows. Works only
+    when the MOZ_API_TOKEN secret is set. One request every ten seconds is
+    the free plan's limit; the first refusal ends it for this run."""
+    token = (os.environ.get("MOZ_API_TOKEN") or "").strip() if token is None else token
+    if not token:
+        return {}
+    post = post or requests.post
+    out = {}
+    for n, domain in enumerate(list(dict.fromkeys(domains))[:MOZ_API_CAP]):
+        if n:
+            time.sleep(pause)
+        scope = "subdomain" if root_domain(domain) in NO_ROOT_FALLBACK else "domain"
+        try:
+            r = post(MOZ_API_URL, timeout=30, headers={"x-moz-token": token}, json={
+                "jsonrpc": "2.0", "id": "seo-link-checker-%d-%d" % (int(time.time()), n),
+                "method": "data.site.metrics.fetch",
+                "params": {"data": {"site_query": {"query": domain, "scope": scope}}}})
+            body = r.json()
+            m = (body.get("result") or {}).get("site_metrics") or {}
+        except Exception as e:
+            print("metrics | moz api stopped (%s)" % type(e).__name__)
+            break
+        if r.status_code != 200 or body.get("error"):
+            print("metrics | moz api stopped (HTTP %s)" % r.status_code)
+            break
+        da, ss = _metric_value(m.get("domain_authority")), _metric_value(m.get("spam_score"))
+        if da:
+            out[domain] = {"da": da, "spam": ss or None, "ok": True}
+    return out
+
+
 def fetch_metrics(hosts, pause=2.0, known=None):
     """DA + Spam Score per host, first value per field wins:
 
@@ -2868,6 +2904,7 @@ def fetch_metrics(hosts, pause=2.0, known=None):
          same root domain - no lookup needed at all;
       2. dapacheckhub.com (exact host; small free quota, cached hosts);
       3. SEO Paradox (root domains, 200 a day);
+      4. Moz's own API, if MOZ_API_TOKEN is set, for a DA nobody else has;
 
     A subdomain takes its root domain's value (owner's decision,
     2026-12-21: that is the value Moz itself reports), except on the
@@ -2900,7 +2937,10 @@ def fetch_metrics(hosts, pause=2.0, known=None):
     for source, use_root in ((lambda m: fetch_dapa_metrics(m, pause=pause), False),
                              (lambda m: fetch_seoparadox_metrics(
                                  [root_domain(h) for h in m
-                                  if root_domain(h) not in NO_ROOT_FALLBACK]), True)):
+                                  if root_domain(h) not in NO_ROOT_FALLBACK]), True),
+                             (lambda m: fetch_moz_api_metrics(
+                                 [h if root_domain(h) in NO_ROOT_FALLBACK else root_domain(h)
+                                  for h in m if merged[h]["da"] is None]), True)):
         todo = missing()
         if not todo:
             break

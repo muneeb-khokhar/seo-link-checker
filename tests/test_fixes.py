@@ -159,3 +159,27 @@ def test_links_wrapped_by_google_docs_count():
         assert got["result"] == "live" and "Link found" in got["note"]
     share = "https://www.facebook.com/sharer.php?u=https://gymroute.com/"
     assert cl.unwrap_redirect(share, "x.com") == share
+
+
+def test_moz_api_only_with_a_token_and_only_for_missing_da(monkeypatch):
+    monkeypatch.delenv("MOZ_API_TOKEN", raising=False)
+    assert cl.fetch_moz_api_metrics(["a.com"]) == {}
+    asked = []
+
+    class Res:
+        def __init__(self, code, body):
+            self.status_code, self._b = code, body
+
+        def json(self):
+            return self._b
+
+    def post(url, json=None, headers=None, timeout=None):
+        q = json["params"]["data"]["site_query"]
+        asked.append((q["query"], q["scope"]))
+        if q["query"] == "stop.com":
+            return Res(429, {"error": {"status": 429}})
+        return Res(200, {"result": {"site_metrics": {"domain_authority": 41, "spam_score": -1 if q["query"] == "n.com" else 3}}})
+
+    got = cl.fetch_moz_api_metrics(["a.com", "x.blogspot.com", "n.com", "stop.com", "z.com"], token="t", pause=0, post=post)
+    assert asked == [("a.com", "domain"), ("x.blogspot.com", "subdomain"), ("n.com", "domain"), ("stop.com", "domain")]
+    assert got["a.com"] == {"da": 41, "spam": 3, "ok": True} and got["n.com"]["spam"] is None and "z.com" not in got
